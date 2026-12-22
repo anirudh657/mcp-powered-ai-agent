@@ -1,0 +1,4 @@
+mcp>=2.4,<3
+httpx
+google-genai>=3.12,<4
+python-dotenv
