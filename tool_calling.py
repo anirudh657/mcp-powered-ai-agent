@@ -17,7 +17,7 @@ from google.genai import errors, types
 from mcp import Client, StdioServerParameters
 
 FOLDER = Path(__file__).parent
-MODEL = "gemini-3.8-flash"
+MODEL = "gemini-3.1-flash-lite"
 
 # Read the secret key from the .env file, so it is never written in the code.
 load_dotenv(FOLDER / ".env")
@@ -34,7 +34,18 @@ async def main():
         print("No API key found. Add GEMINI_API_KEY=your_key to the .env file.")
         return
 
-    llm = genai.Client(api_key=api_key)
+    llm = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(
+            # Wait at most 60 seconds for each reply, instead of forever.
+            timeout=60_000,
+            # If Gemini is busy (error 503), wait and try again: up to 6 tries,
+            # waiting a little longer each time (2s, 4s, 8s...).
+            retry_options=types.HttpRetryOptions(
+                attempts=6, initial_delay=2, max_delay=30
+            ),
+        ),
+    )
     question = input("You: ")
 
     async with Client(server) as mcp_client:
@@ -110,3 +121,5 @@ except* errors.APIError as group:
     while isinstance(error, BaseExceptionGroup):
         error = error.exceptions[0]
     print(f"\nGemini returned an error ({error.code}): {error.message}")
+    if error.code == 503:
+        print("Gemini is still busy after several tries. Wait a few minutes and run again.")
