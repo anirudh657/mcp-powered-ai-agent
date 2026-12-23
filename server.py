@@ -8,7 +8,9 @@ There is no AI in this file. It only says: "here are the tools I have".
 import ast
 import math
 import operator
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from mcp.server.mcpserver import MCPServer
@@ -148,6 +150,49 @@ def calculate(expression: str) -> str:
     if isinstance(result, float) and result.is_integer():
         result = int(result)
     return f"{expression} = {result}"
+
+
+# ---------------------------------------------------------------
+# STEP 5b: Date and time
+# ---------------------------------------------------------------
+# An LLM has no clock. It only knows the past data it learned from,
+# so without this tool it can only GUESS today's date.
+
+@mcp.tool()
+def get_current_time(timezone: str = "Asia/Kolkata") -> str:
+    """Get today's date, the day of the week and the current time.
+    Use this whenever the answer depends on today's date or the time now.
+    timezone is a name like 'Asia/Kolkata', 'America/New_York' or 'Europe/London'.
+    Use 'Asia/Kolkata' (India) unless the user asks about another place."""
+    try:
+        now = datetime.now(ZoneInfo(timezone))
+    except (ZoneInfoNotFoundError, ValueError):
+        return f"Unknown timezone '{timezone}'. Use a name like 'Asia/Kolkata'."
+    return now.strftime(f"%A, %d %B %Y, %I:%M %p ({timezone})")
+
+
+@mcp.tool()
+def days_between(start_date: str, end_date: str) -> str:
+    """Count the days from start_date to end_date.
+    Both dates must be in YYYY-MM-DD format, for example '2027-03-15'.
+    Use the word 'today' for today's date (India time).
+    Example: days until an exam -> start_date='today', end_date='2027-03-15'."""
+
+    def read_date(text):
+        if text.strip().lower() == "today":
+            return datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        return date.fromisoformat(text.strip())
+
+    try:
+        start = read_date(start_date)
+        end = read_date(end_date)
+    except ValueError:
+        return "Error: dates must look like 2027-03-15 (YYYY-MM-DD), or 'today'."
+
+    days = (end - start).days
+    if days >= 0:
+        return f"From {start} to {end} is {days} days."
+    return f"{end} was {-days} days before {start}."
 
 
 if __name__ == "__main__":
