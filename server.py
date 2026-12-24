@@ -195,5 +195,68 @@ def days_between(start_date: str, end_date: str) -> str:
     return f"{end} was {-days} days before {start}."
 
 
+# ---------------------------------------------------------------
+# STEP 5c: Wikipedia search
+# ---------------------------------------------------------------
+# Gives the AI real, up-to-date facts with a source link,
+# instead of answering only from memory. No API key needed.
+
+WIKI_API = "https://en.wikipedia.org/w/api.php"
+# Wikipedia asks every program to say who it is.
+WIKI_HEADERS = {"User-Agent": "MCP-Powered-AI-Agent/1.0 (student project)"}
+MAX_SUMMARY = 1500  # characters; keeps the reply short for the AI
+
+
+@mcp.tool()
+def search_wikipedia(query: str) -> str:
+    """Search Wikipedia and get a short summary of the best matching article.
+    Use this for facts about people, places, history, science, companies and
+    other topics, especially when you are not sure or the user wants a source.
+    query: a short topic name, like 'Taj Mahal' or 'Model Context Protocol'."""
+    try:
+        data = httpx.get(
+            WIKI_API,
+            params={
+                "action": "query",
+                "format": "json",
+                "formatversion": 2,
+                "generator": "search",   # 1. search for the topic
+                "gsrsearch": query,
+                "gsrlimit": 3,           #    top 3 matches
+                "prop": "extracts",      # 2. and get each article's text
+                "exintro": 1,            #    only the opening section
+                "explaintext": 1,        #    as plain text, not HTML
+                "exlimit": 3,
+                "redirects": 1,
+            },
+            headers=WIKI_HEADERS,
+            timeout=10,
+        ).raise_for_status().json()
+    except httpx.HTTPError as error:
+        return f"Wikipedia did not work: {error}"
+
+    pages = data.get("query", {}).get("pages", [])
+    if isinstance(pages, dict):  # older reply format
+        pages = list(pages.values())
+    if not pages:
+        return f"No Wikipedia article found for '{query}'."
+
+    # Wikipedia gives each match a rank ("index"). Put the best first.
+    pages.sort(key=lambda page: page.get("index", 99))
+    best = pages[0]
+    title = best.get("title", query)
+    summary = (best.get("extract") or "No summary available.").strip()
+    if len(summary) > MAX_SUMMARY:
+        summary = summary[:MAX_SUMMARY].rsplit(" ", 1)[0] + "..."
+
+    link = "https://en.wikipedia.org/wiki/" + title.replace(" ", "_")
+    reply = f"{title}\n{summary}\nSource: {link}"
+
+    others = [page.get("title") for page in pages[1:] if page.get("title")]
+    if others:
+        reply += "\nOther matching articles: " + ", ".join(others)
+    return reply
+
+
 if __name__ == "__main__":
     mcp.run()
