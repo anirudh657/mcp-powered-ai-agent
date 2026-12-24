@@ -3,3 +3,4 @@ httpx
 google-genai>=3.12,<4
 python-dotenv
 tzdata
+pypdf

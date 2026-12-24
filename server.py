@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from mcp.server.mcpserver import MCPServer
+from pypdf import PdfReader
 
 mcp = MCPServer("my-tools")
 
@@ -256,6 +257,84 @@ def search_wikipedia(query: str) -> str:
     if others:
         reply += "\nOther matching articles: " + ", ".join(others)
     return reply
+
+
+# ---------------------------------------------------------------
+# STEP 5d: File reader
+# ---------------------------------------------------------------
+# The AI can read files, but ONLY inside the "files" folder of this project.
+# It can never reach the rest of your computer: a safety boundary
+# called a "sandbox".
+
+FILES_FOLDER = Path(__file__).parent / "files"
+FILES_FOLDER.mkdir(exist_ok=True)
+TEXT_TYPES = {".txt", ".md", ".csv", ".json", ".py", ".html", ".log"}
+PART_SIZE = 6000  # characters sent to the AI at a time
+
+
+def find_file(filename):
+    """Turn a file name into a path, and refuse anything outside FILES_FOLDER.
+    This blocks tricks like '../.env' that try to escape the folder."""
+    path = (FILES_FOLDER / filename).resolve()
+    if not path.is_relative_to(FILES_FOLDER.resolve()):
+        raise PermissionError("You can only read files inside the 'files' folder.")
+    if not path.is_file():
+        raise FileNotFoundError(f"No file called '{filename}'. Use list_files to see what exists.")
+    return path
+
+
+@mcp.tool()
+def list_files() -> str:
+    """List the files the user has put in their 'files' folder.
+    Use this first when the user mentions a file, to find its exact name."""
+    files = sorted(p for p in FILES_FOLDER.rglob("*") if p.is_file())
+    if not files:
+        return "The 'files' folder is empty. Ask the user to put a file in it."
+    lines = [
+        f"- {p.relative_to(FILES_FOLDER).as_posix()} ({p.stat().st_size // 1024 + 1} KB)"
+        for p in files
+    ]
+    return "Files:\n" + "\n".join(lines)
+
+
+@mcp.tool()
+def read_file(filename: str, part: int = 1) -> str:
+    """Read a text or PDF file from the user's 'files' folder.
+    Works with .pdf, .txt, .md, .csv, .json, .py, .html and .log files.
+    Long files are split into parts. Start with part 1; if the reply says
+    there are more parts and you need them, read part 2, 3 and so on."""
+    try:
+        path = find_file(filename)
+    except (PermissionError, FileNotFoundError) as error:
+        return f"Error: {error}"
+
+    kind = path.suffix.lower()
+    try:
+        if kind == ".pdf":
+            pages = PdfReader(path).pages
+            text = "\n\n".join(
+                f"[Page {number}]\n{page.extract_text() or ''}"
+                for number, page in enumerate(pages, start=1)
+            )
+        elif kind in TEXT_TYPES:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        else:
+            return f"Error: I can't read '{kind}' files. Supported: .pdf and {', '.join(sorted(TEXT_TYPES))}"
+    except Exception as error:  # a broken or locked file
+        return f"Error: could not read the file ({error})."
+
+    if not text.replace("[Page", "").strip(" \n0123456789]"):
+        return "The file has no readable text. It may be a scanned image."
+
+    total_parts = max(1, -(-len(text) // PART_SIZE))  # rounds up
+    if not 1 <= part <= total_parts:
+        return f"Error: this file has {total_parts} part(s). Ask for part 1 to {total_parts}."
+
+    chunk = text[(part - 1) * PART_SIZE : part * PART_SIZE]
+    header = f"{path.name} (part {part} of {total_parts})\n"
+    if part < total_parts:
+        chunk += f"\n...[{total_parts - part} more part(s). Read part {part + 1} to continue.]"
+    return header + chunk
 
 
 if __name__ == "__main__":
