@@ -29,7 +29,8 @@ MAX_STEPS = 8
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
 If a task needs several steps, use the tools one after another until it is fully done.
 Use earlier messages in the conversation to understand words like "that" or "it".
-When everything is finished, give a short final answer."""
+When everything is finished, give a short final answer.
+Write plain text. Do not use LaTeX or $ signs for maths: write symbols directly, like π, x², √2, ×, ≤."""
 
 load_dotenv(FOLDER / ".env")
 
@@ -67,13 +68,29 @@ async def get_tools(mcp_client):
     )
 
 
-async def run_agent(llm, mcp_client, config, messages):
-    """The agent loop from Step 3. The only change: `messages` comes from
-    outside, so everything added here is still there for the next question."""
+async def run_agent(llm, mcp_client, config, messages, on_event=None):
+    """The agent loop from Step 3. `messages` comes from outside, so everything
+    added here is still there for the next question.
+
+    on_event (Step 9): an optional function that is told what the agent is doing
+    ("thinking", "tool_start", "tool_end"). The web page uses it for animations.
+    Without it, tool calls are printed to the terminal as before."""
+
+    async def report(kind, **data):
+        if on_event:
+            await on_event(kind, data)
+        elif kind == "tool_start":
+            print(f"  [tool] {data['name']} {data['args']}")
+
     for step in range(1, MAX_STEPS + 1):
+        await report("thinking", step=step)
         response = await llm.aio.models.generate_content(
             model=MODEL, contents=messages, config=config
         )
+        # How many tokens Gemini used for this step (the web page shows the total).
+        usage = response.usage_metadata
+        if usage and usage.total_token_count:
+            await report("usage", tokens=usage.total_token_count)
 
         if not response.function_calls:
             # Save the AI's answer too, so it remembers what it said.
@@ -84,11 +101,13 @@ async def run_agent(llm, mcp_client, config, messages):
 
         results = []
         for call in response.function_calls:
-            print(f"  [tool] {call.name} {call.args}")
-            result = await mcp_client.call_tool(call.name, call.args or {})
+            args = dict(call.args or {})
+            await report("tool_start", name=call.name, args=args)
+            result = await mcp_client.call_tool(call.name, args)
             text = result.content[0].text if result.content else ""
             if result.is_error:
                 text = f"ERROR: {text}"
+            await report("tool_end", name=call.name, result=text)
 
             part = types.Part.from_function_response(
                 name=call.name, response={"result": text}
@@ -165,4 +184,7 @@ async def main():
     print("\nGoodbye!")
 
 
-asyncio.run(main())
+# Run the terminal chat only when this file is started directly.
+# This lets web_app.py import the functions above without starting a chat.
+if __name__ == "__main__":
+    asyncio.run(main())
