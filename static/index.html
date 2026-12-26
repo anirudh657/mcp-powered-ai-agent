@@ -1,317 +1,984 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MCP Agent, Stack command centre</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><circle cx=%2216%22 cy=%2216%22 r=%2212%22 fill=%22%23a78bfa%22/></svg>">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
-<style>
-  /* Graphite palette (design 16c). One colour per layer of the stack. */
-  :root {
-    --bg-1: #1d1f24; --bg-2: #121316; --bg-3: #0a0a0c;
-    --panel: rgba(28, 30, 34, 0.78);
-    --panel-deep: rgba(10, 10, 12, 0.9);
-    --card: #1c1e23;
-    --line: rgba(255, 255, 255, 0.09);
-    --text: #ecebff;
-    --muted: #9ca0a8;
-    --faint: #6b6f78;
-    --app: #5be3ff;     /* your app layer */
-    --agent: #a78bfa;   /* Gemini agent layer */
-    --mcp: #fbbf24;     /* MCP server layer */
-    --ok: #4ade80;
-    --bad: #ff7a8a;
-    --font: "Outfit", system-ui, -apple-system, "Segoe UI", sans-serif;
-    --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
-  }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
-  html { background: var(--bg-3); }
-  body {
-    font-family: var(--font); color: var(--text);
-    background: radial-gradient(ellipse at 40% 45%, var(--bg-1) 0%, var(--bg-2) 55%, var(--bg-3) 100%) fixed;
-    display: grid; grid-template-rows: auto minmax(0, 1fr);
-    gap: 14px; padding: 20px 24px; overflow: hidden;
-  }
-  button, input { font: inherit; color: inherit; }
-  :focus-visible { outline: 2px solid var(--app); outline-offset: 2px; }
-  /* thin dark scrollbars instead of the bright default ones */
-  * { scrollbar-width: thin; scrollbar-color: #3a3d44 transparent; }
-  ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: #3a3d44; border-radius: 4px; }
-  ::-webkit-scrollbar-thumb:hover { background: #50545c; }
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MCP Agent, Stack command centre</title>
+  <link rel="icon"
+    href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><circle cx=%2216%22 cy=%2216%22 r=%2212%22 fill=%22%23a78bfa%22/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap"
+    rel="stylesheet">
+  <style>
+    /* Graphite palette (design 16c). One colour per layer of the stack. */
+    :root {
+      --bg-1: #1d1f24;
+      --bg-2: #121316;
+      --bg-3: #0a0a0c;
+      --panel: rgba(28, 30, 34, 0.78);
+      --panel-deep: rgba(10, 10, 12, 0.9);
+      --card: #1c1e23;
+      --line: rgba(255, 255, 255, 0.09);
+      --text: #ecebff;
+      --muted: #9ca0a8;
+      --faint: #6b6f78;
+      --app: #5be3ff;
+      /* your app layer */
+      --agent: #a78bfa;
+      /* Gemini agent layer */
+      --mcp: #fbbf24;
+      /* MCP server layer */
+      --ok: #4ade80;
+      --bad: #ff7a8a;
+      --font: "Outfit", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+    }
 
-  /* ---------- header ---------- */
-  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
-  header h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
-  header p { margin: 3px 0 0; font-size: 13.5px; color: var(--muted); }
-  .chips { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
-  .chip { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); }
-  .chip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
-  .chip.live .dot { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-  .chip.demo .dot { background: var(--mcp); box-shadow: 0 0 8px var(--mcp); }
-  .chip.agent { color: var(--agent); } .chip.mcp { color: var(--mcp); }
+    * {
+      box-sizing: border-box;
+    }
 
-  /* ---------- layout ---------- */
-  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 480px); gap: 16px; min-height: 0; }
-  .left { display: grid; grid-template-rows: minmax(0, 1fr) 168px; gap: 12px; min-height: 0; }
-  .panel { border-radius: 16px; background: var(--panel); border: 1px solid var(--line); }
-  .panel h2 { margin: 0; font-size: 13px; font-weight: 600; }
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+    }
 
-  /* ---------- the stack diagram ---------- */
-  .stage { position: relative; min-height: 0; background: rgba(18, 19, 22, 0.6); border-radius: 18px; border: 1px solid var(--line); overflow: hidden; }
-  #stack { position: absolute; inset: 0; width: 100%; height: 100%; }
-  #stack text { font-family: var(--font); }
-  .think-ring { opacity: 0; transition: opacity .3s; transform-box: fill-box; transform-origin: center; }
-  #stack.thinking .think-ring { opacity: 1; animation: pulse 1.4s ease-in-out infinite; }
-  .orbit { transform-box: fill-box; transform-origin: center; animation: spin 6s linear infinite; }
-  #stack.thinking .orbit { animation-duration: 1.6s; }
-  .orb { transition: filter .3s; }
-  #stack.thinking .orb { filter: drop-shadow(0 0 18px #a78bfa); }
-  .tile-lit { opacity: 0; transition: opacity .25s; }
-  .tile-lit.on { opacity: 1; }
-  .beam { opacity: 0; fill: none; stroke-width: 3.5; stroke-linecap: round; }
-  @keyframes pulse { 0%, 100% { transform: scale(1); opacity: .9; } 50% { transform: scale(1.08); opacity: .4; } }
-  @keyframes spin { to { transform: rotate(360deg); } }
+    html {
+      background: var(--bg-3);
+    }
 
-  /* ---------- metrics + log ---------- */
-  .bottom { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; min-height: 0; }
-  .metrics { padding: 14px 18px; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
-  .m-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; }
-  .m-big { display: flex; flex-direction: column; }
-  .m-big small, .m-line { font-size: 11.5px; color: var(--muted); }
-  .m-big strong { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
-  .m-tiles { display: flex; gap: 6px; }
-  .m-tile { padding: 6px 10px; border-radius: 9px; background: rgba(255,255,255,0.04); border: 1px solid var(--line); }
-  .m-tile small { display: block; font-size: 10.5px; color: var(--muted); }
-  .m-tile b { font-size: 16px; font-weight: 600; }
-  .m-line { display: flex; justify-content: space-between; }
-  .m-line span:last-child { color: var(--text); }
-  .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,0.08); overflow: hidden; }
-  .bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, var(--app), var(--agent), var(--mcp)); transition: width .4s; }
-  .log { padding: 14px 16px; background: var(--panel-deep); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .log h2 { margin-bottom: 6px; }
-  #log { flex: 1; overflow-y: auto; font-family: var(--mono); font-size: 12px; line-height: 1.6; }
-  #log div { display: flex; gap: 12px; white-space: nowrap; }
-  #log .t { color: var(--faint); } #log .who { width: 42px; flex: none; }
-  #log .msg { overflow: hidden; text-overflow: ellipsis; }
-  #log .empty { color: var(--faint); font-family: var(--font); white-space: normal; }
+    body {
+      font-family: var(--font);
+      color: var(--text);
+      background: radial-gradient(ellipse at 40% 45%, var(--bg-1) 0%, var(--bg-2) 55%, var(--bg-3) 100%) fixed;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 14px;
+      padding: 20px 24px;
+      overflow: hidden;
+    }
 
-  /* ---------- chat ---------- */
-  .chat { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; background: rgba(22, 23, 27, 0.88); border-radius: 18px; }
-  .chat-head { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px 10px; }
-  .chat-head h2 { font-size: 15px; }
-  .ghost { background: transparent; border: 1px solid var(--line); color: var(--muted); border-radius: 9px; padding: 5px 11px; font-size: 12.5px; cursor: pointer; }
-  .ghost:hover { color: var(--text); border-color: rgba(255,255,255,0.2); }
-  #messages { overflow-y: auto; padding: 6px 20px 16px; display: flex; flex-direction: column; gap: 12px; }
-  .you { align-self: flex-end; max-width: 88%; padding: 10px 14px; border-radius: 16px 16px 5px 16px; background: linear-gradient(135deg, #6d5cf6, #4a3fd1); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
-  .turn { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; }
-  .avatar { width: 28px; height: 28px; border-radius: 9px; background: rgba(167,139,250,0.16); display: grid; place-items: center; }
-  .turn-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-  .answer { font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere; }
-  .answer code { font-family: var(--mono); font-size: 12.5px; background: rgba(255,255,255,0.07); padding: 1px 5px; border-radius: 5px; }
-  .error { font-size: 13.5px; line-height: 1.5; padding: 10px 12px; border-radius: 12px; color: #ffc2ca; background: rgba(255,122,138,0.10); border: 1px solid rgba(255,122,138,0.35); }
-  .thinking-line { font-size: 14px; padding-top: 4px; }
-  .shimmer { background: linear-gradient(90deg, #8a8e96 0%, #8a8e96 40%, #ffffff 50%, #8a8e96 60%, #8a8e96 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shim 1.6s linear infinite; }
-  @keyframes shim { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+    }
 
-  .tool-card { position: relative; padding: 2px; border-radius: 14px; animation: arrive .3s ease-out; }
-  @keyframes arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-  .tool-card .ring { position: absolute; inset: 0; border-radius: 14px; overflow: hidden; opacity: 0; transition: opacity .3s; box-shadow: 0 8px 26px rgba(167,139,250,0.22); }
-  .tool-card.running .ring { opacity: 1; }
-  .ring i { position: absolute; left: 50%; top: 50%; width: 200%; aspect-ratio: 1; translate: -50% -50%; background: conic-gradient(from 0deg, transparent 0deg, transparent 200deg, var(--agent) 270deg, var(--mcp) 320deg, var(--app) 360deg); animation: spin 2.2s linear infinite; }
-  .card-body { position: relative; border-radius: 12px; background: var(--card); border: 1px solid rgba(255,255,255,0.10); padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; }
-  .card-top { display: flex; align-items: center; gap: 10px; }
-  .tool-ico { width: 28px; height: 28px; border-radius: 8px; background: rgba(251,191,36,0.14); display: grid; place-items: center; flex: none; }
-  .card-title { flex: 1; font-size: 14px; font-weight: 500; min-width: 0; }
-  .card-status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-  .spinner { width: 17px; height: 17px; border-radius: 50%; border: 2px solid rgba(167,139,250,0.25); border-top-color: var(--agent); animation: spin .9s linear infinite; }
-  .tick { width: 17px; height: 17px; border-radius: 50%; display: grid; place-items: center; background: rgba(74,222,128,0.16); }
-  .tick.bad { background: rgba(255,122,138,0.16); }
-  .card-grid { display: grid; grid-template-columns: 56px minmax(0, 1fr); row-gap: 5px; font-size: 12.5px; }
-  .card-grid > span:nth-child(odd) { color: var(--muted); }
-  .card-grid code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
-  .card-grid .res { overflow-wrap: anywhere; }
-  .tool-card.failed .res { color: #ffc2ca; }
+    :focus-visible {
+      outline: 2px solid var(--app);
+      outline-offset: 2px;
+    }
 
-  .welcome { color: var(--muted); font-size: 14px; line-height: 1.55; }
-  .welcome p { margin: 0 0 12px; }
-  .suggestions { display: grid; gap: 8px; }
-  .suggestion { text-align: left; background: rgba(255,255,255,0.04); border: 1px solid var(--line); border-radius: 12px; padding: 10px 13px; cursor: pointer; font-size: 13.5px; color: var(--text); }
-  .suggestion:hover { border-color: rgba(167,139,250,0.5); background: rgba(167,139,250,0.08); }
+    /* thin dark scrollbars instead of the bright default ones */
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: #3a3d44 transparent;
+    }
 
-  .composer { display: flex; gap: 8px; align-items: center; margin: 0 20px 18px; padding: 0 7px 0 14px; height: 50px; border-radius: 13px; border: 1px solid var(--line); background: rgba(255,255,255,0.04); }
-  .composer input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; font-size: 14px; }
-  .composer input::placeholder { color: var(--faint); }
-  .composer:focus-within { border-color: rgba(167,139,250,0.5); }
-  .send { width: 36px; height: 36px; border: 0; border-radius: 10px; background: linear-gradient(135deg, var(--app), var(--agent)); display: grid; place-items: center; cursor: pointer; flex: none; }
-  .send:disabled { background: #2a2c31; cursor: wait; }
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
 
-  @media (max-width: 1000px) {
-    body { height: auto; overflow: auto; }
-    main { grid-template-columns: 1fr; }
-    .left { grid-template-rows: 420px auto; }
-    .bottom { grid-template-columns: 1fr; }
-    .log { min-height: 160px; }
-    .chat { min-height: 70vh; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; }
-  }
-</style>
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #3a3d44;
+      border-radius: 4px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: #50545c;
+    }
+
+    /* ---------- header ---------- */
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    header p {
+      margin: 3px 0 0;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    .chips {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+    }
+
+    .chip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+    }
+
+    .chip .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--faint);
+    }
+
+    .chip.live .dot {
+      background: var(--ok);
+      box-shadow: 0 0 8px var(--ok);
+    }
+
+    .chip.demo .dot {
+      background: var(--mcp);
+      box-shadow: 0 0 8px var(--mcp);
+    }
+
+    .chip.agent {
+      color: var(--agent);
+    }
+
+    .chip.mcp {
+      color: var(--mcp);
+    }
+
+    /* ---------- layout ---------- */
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(360px, 480px);
+      gap: 16px;
+      min-height: 0;
+    }
+
+    .left {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) 168px;
+      gap: 12px;
+      min-height: 0;
+    }
+
+    .panel {
+      border-radius: 16px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+    }
+
+    .panel h2 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    /* ---------- the stack diagram ---------- */
+    .stage {
+      position: relative;
+      min-height: 0;
+      background: rgba(18, 19, 22, 0.6);
+      border-radius: 18px;
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    #stack {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    #stack text {
+      font-family: var(--font);
+    }
+
+    .think-ring {
+      opacity: 0;
+      transition: opacity .3s;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+
+    #stack.thinking .think-ring {
+      opacity: 1;
+      animation: pulse 1.4s ease-in-out infinite;
+    }
+
+    .orbit {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: spin 6s linear infinite;
+    }
+
+    #stack.thinking .orbit {
+      animation-duration: 1.6s;
+    }
+
+    .orb {
+      transition: filter .3s;
+    }
+
+    #stack.thinking .orb {
+      filter: drop-shadow(0 0 18px #a78bfa);
+    }
+
+    .tile-lit {
+      opacity: 0;
+      transition: opacity .25s;
+    }
+
+    .tile-lit.on {
+      opacity: 1;
+    }
+
+    .beam {
+      opacity: 0;
+      fill: none;
+      stroke-width: 3.5;
+      stroke-linecap: round;
+    }
+
+    @keyframes pulse {
+
+      0%,
+      100% {
+        transform: scale(1);
+        opacity: .9;
+      }
+
+      50% {
+        transform: scale(1.08);
+        opacity: .4;
+      }
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    /* ---------- metrics + log ---------- */
+    .bottom {
+      display: grid;
+      grid-template-columns: 300px minmax(0, 1fr);
+      gap: 12px;
+      min-height: 0;
+    }
+
+    .metrics {
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .m-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 10px;
+    }
+
+    .m-big {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .m-big small,
+    .m-line {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .m-big strong {
+      font-size: 26px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .m-tiles {
+      display: flex;
+      gap: 6px;
+    }
+
+    .m-tile {
+      padding: 6px 10px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--line);
+    }
+
+    .m-tile small {
+      display: block;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+
+    .m-tile b {
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .m-line {
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .m-line span:last-child {
+      color: var(--text);
+    }
+
+    .bar {
+      height: 6px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .bar i {
+      display: block;
+      height: 100%;
+      width: 0;
+      border-radius: 3px;
+      background: linear-gradient(90deg, var(--app), var(--agent), var(--mcp));
+      transition: width .4s;
+    }
+
+    .log {
+      padding: 14px 16px;
+      background: var(--panel-deep);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .log h2 {
+      margin-bottom: 6px;
+    }
+
+    #log {
+      flex: 1;
+      overflow-y: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    #log div {
+      display: flex;
+      gap: 12px;
+      white-space: nowrap;
+    }
+
+    #log .t {
+      color: var(--faint);
+    }
+
+    #log .who {
+      width: 42px;
+      flex: none;
+    }
+
+    #log .msg {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #log .empty {
+      color: var(--faint);
+      font-family: var(--font);
+      white-space: normal;
+    }
+
+    /* ---------- chat ---------- */
+    .chat {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      min-height: 0;
+      background: rgba(22, 23, 27, 0.88);
+      border-radius: 18px;
+    }
+
+    .chat-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 20px 10px;
+    }
+
+    .chat-head h2 {
+      font-size: 15px;
+    }
+
+    .ghost {
+      background: transparent;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      border-radius: 9px;
+      padding: 5px 11px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+
+    .ghost:hover {
+      color: var(--text);
+      border-color: rgba(255, 255, 255, 0.2);
+    }
+
+    #messages {
+      overflow-y: auto;
+      padding: 6px 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .you {
+      align-self: flex-end;
+      max-width: 88%;
+      padding: 10px 14px;
+      border-radius: 16px 16px 5px 16px;
+      background: linear-gradient(135deg, #6d5cf6, #4a3fd1);
+      font-size: 14px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+    }
+
+    .turn {
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+    }
+
+    .avatar {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      background: rgba(167, 139, 250, 0.16);
+      display: grid;
+      place-items: center;
+    }
+
+    .turn-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .answer {
+      font-size: 14.5px;
+      line-height: 1.6;
+      overflow-wrap: anywhere;
+    }
+
+    .answer code {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      background: rgba(255, 255, 255, 0.07);
+      padding: 1px 5px;
+      border-radius: 5px;
+    }
+
+    .error {
+      font-size: 13.5px;
+      line-height: 1.5;
+      padding: 10px 12px;
+      border-radius: 12px;
+      color: #ffc2ca;
+      background: rgba(255, 122, 138, 0.10);
+      border: 1px solid rgba(255, 122, 138, 0.35);
+    }
+
+    .thinking-line {
+      font-size: 14px;
+      padding-top: 4px;
+    }
+
+    .shimmer {
+      background: linear-gradient(90deg, #8a8e96 0%, #8a8e96 40%, #ffffff 50%, #8a8e96 60%, #8a8e96 100%);
+      background-size: 200% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: shim 1.6s linear infinite;
+    }
+
+    @keyframes shim {
+      from {
+        background-position: 100% 0;
+      }
+
+      to {
+        background-position: -100% 0;
+      }
+    }
+
+    .tool-card {
+      position: relative;
+      padding: 2px;
+      border-radius: 14px;
+      animation: arrive .3s ease-out;
+    }
+
+    @keyframes arrive {
+      from {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+
+      to {
+        opacity: 1;
+        transform: none;
+      }
+    }
+
+    .tool-card .ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 14px;
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity .3s;
+      box-shadow: 0 8px 26px rgba(167, 139, 250, 0.22);
+    }
+
+    .tool-card.running .ring {
+      opacity: 1;
+    }
+
+    .ring i {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 200%;
+      aspect-ratio: 1;
+      translate: -50% -50%;
+      background: conic-gradient(from 0deg, transparent 0deg, transparent 200deg, var(--agent) 270deg, var(--mcp) 320deg, var(--app) 360deg);
+      animation: spin 2.2s linear infinite;
+    }
+
+    .card-body {
+      position: relative;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .tool-ico {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: rgba(251, 191, 36, 0.14);
+      display: grid;
+      place-items: center;
+      flex: none;
+    }
+
+    .card-title {
+      flex: 1;
+      font-size: 14px;
+      font-weight: 500;
+      min-width: 0;
+    }
+
+    .card-status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .spinner {
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      border: 2px solid rgba(167, 139, 250, 0.25);
+      border-top-color: var(--agent);
+      animation: spin .9s linear infinite;
+    }
+
+    .tick {
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: rgba(74, 222, 128, 0.16);
+    }
+
+    .tick.bad {
+      background: rgba(255, 122, 138, 0.16);
+    }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: 56px minmax(0, 1fr);
+      row-gap: 5px;
+      font-size: 12.5px;
+    }
+
+    .card-grid>span:nth-child(odd) {
+      color: var(--muted);
+    }
+
+    .card-grid code {
+      font-family: var(--mono);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+
+    .card-grid .res {
+      overflow-wrap: anywhere;
+    }
+
+    .card-grid .srv {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--mcp);
+    }
+
+    .tool-card.failed .res {
+      color: #ffc2ca;
+    }
+
+    .welcome {
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.55;
+    }
+
+    .welcome p {
+      margin: 0 0 12px;
+    }
+
+    .suggestions {
+      display: grid;
+      gap: 8px;
+    }
+
+    .suggestion {
+      text-align: left;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 13px;
+      cursor: pointer;
+      font-size: 13.5px;
+      color: var(--text);
+    }
+
+    .suggestion:hover {
+      border-color: rgba(167, 139, 250, 0.5);
+      background: rgba(167, 139, 250, 0.08);
+    }
+
+    .composer {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin: 0 20px 18px;
+      padding: 0 7px 0 14px;
+      height: 50px;
+      border-radius: 13px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .composer input {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: 0;
+      outline: none;
+      font-size: 14px;
+    }
+
+    .composer input::placeholder {
+      color: var(--faint);
+    }
+
+    .composer:focus-within {
+      border-color: rgba(167, 139, 250, 0.5);
+    }
+
+    .send {
+      width: 36px;
+      height: 36px;
+      border: 0;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--app), var(--agent));
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex: none;
+    }
+
+    .send:disabled {
+      background: #2a2c31;
+      cursor: wait;
+    }
+
+    @media (max-width: 1000px) {
+      body {
+        height: auto;
+        overflow: auto;
+      }
+
+      main {
+        grid-template-columns: 1fr;
+      }
+
+      .left {
+        grid-template-rows: 420px auto;
+      }
+
+      .bottom {
+        grid-template-columns: 1fr;
+      }
+
+      .log {
+        min-height: 160px;
+      }
+
+      .chat {
+        min-height: 70vh;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+
+      *,
+      *::before,
+      *::after {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+  </style>
 </head>
+
 <body>
 
-<header>
-  <div>
-    <h1>Stack command centre</h1>
-    <p>Your app, the Gemini agent loop and the MCP server, live.</p>
-  </div>
-  <div class="chips">
-    <span class="chip" id="status"><span class="dot"></span><span id="statusText">Connecting…</span></span>
-    <span class="chip agent" id="modelChip">Gemini</span>
-    <span class="chip mcp" id="toolsChip">MCP tools</span>
-  </div>
-</header>
-
-<main>
-  <section class="left">
-    <div class="stage" aria-label="Diagram of the three layers: your app, the agent loop and the MCP server">
-      <svg id="stack" viewBox="0 0 736 440" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+  <header>
+    <div>
+      <h1>Stack command centre</h1>
+      <p>Your app, the Gemini agent loop and the MCP servers, live.</p>
     </div>
-    <div class="bottom">
-      <div class="panel metrics">
-        <h2>Metrics</h2>
-        <div class="m-row">
-          <div class="m-big"><small>Last tool latency</small><strong id="mLatency">—</strong></div>
-          <div class="m-tiles">
-            <div class="m-tile"><small>Calls</small><b id="mCalls" style="color: var(--mcp)">0</b></div>
-            <div class="m-tile"><small>Steps</small><b id="mSteps" style="color: var(--agent)">0/8</b></div>
+    <div class="chips">
+      <span class="chip" id="status"><span class="dot"></span><span id="statusText">Connecting…</span></span>
+      <span class="chip agent" id="modelChip">Gemini</span>
+      <span class="chip mcp" id="toolsChip">MCP tools</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="left">
+      <div class="stage" aria-label="Diagram of the three layers: your app, the agent loop and the MCP servers">
+        <svg id="stack" viewBox="0 0 736 440" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+      </div>
+      <div class="bottom">
+        <div class="panel metrics">
+          <h2>Metrics</h2>
+          <div class="m-row">
+            <div class="m-big"><small>Last tool latency</small><strong id="mLatency">—</strong></div>
+            <div class="m-tiles">
+              <div class="m-tile"><small>Calls</small><b id="mCalls" style="color: var(--mcp)">0</b></div>
+              <div class="m-tile"><small>Steps</small><b id="mSteps" style="color: var(--agent)">0/8</b></div>
+            </div>
+          </div>
+          <div class="m-line"><span>Tokens this run</span><span id="mTokens">—</span></div>
+          <div class="m-line"><span>Loop budget used</span><span id="mBudget">0%</span></div>
+          <div class="bar"><i id="mBar"></i></div>
+        </div>
+        <div class="panel log">
+          <h2>Live log</h2>
+          <div id="log" aria-live="polite">
+            <div class="empty">Each step appears here as it happens.</div>
           </div>
         </div>
-        <div class="m-line"><span>Tokens this run</span><span id="mTokens">—</span></div>
-        <div class="m-line"><span>Loop budget used</span><span id="mBudget">0%</span></div>
-        <div class="bar"><i id="mBar"></i></div>
       </div>
-      <div class="panel log">
-        <h2>Live log</h2>
-        <div id="log" aria-live="polite"><div class="empty">Each step appears here as it happens.</div></div>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="chat panel">
-    <div class="chat-head">
-      <h2>Chat</h2>
-      <button class="ghost" id="clearBtn" type="button">Clear memory</button>
-    </div>
-    <div id="messages">
-      <div class="welcome" id="welcome">
-        <p>Ask something and watch the request move down the stack to the tools.</p>
-        <div class="suggestions">
-          <button class="suggestion" type="button">Check the weather in Delhi and save it as a note</button>
-          <button class="suggestion" type="button">How many days until 15 March 2027?</button>
-          <button class="suggestion" type="button">Tell me about the Taj Mahal</button>
-          <button class="suggestion" type="button">What files do I have?</button>
+    <section class="chat panel">
+      <div class="chat-head">
+        <h2>Chat</h2>
+        <button class="ghost" id="clearBtn" type="button">Clear memory</button>
+      </div>
+      <div id="messages">
+        <div class="welcome" id="welcome">
+          <p>Ask something and watch the request move down the stack to the tools.</p>
+          <div class="suggestions">
+            <button class="suggestion" type="button">Check the weather in Delhi and save it as a note</button>
+            <button class="suggestion" type="button">How many days until 15 March 2027?</button>
+            <button class="suggestion" type="button">Read https://example.com and save a note about it</button>
+            <button class="suggestion" type="button">What files do I have?</button>
+          </div>
         </div>
       </div>
-    </div>
-    <form class="composer" id="composer">
-      <label for="question" style="position: absolute; left: -9999px">Ask your agent</label>
-      <input id="question" autocomplete="off" placeholder="Ask your agent…">
-      <button class="send" id="sendBtn" type="submit" aria-label="Send">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0a0a0c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-      </button>
-    </form>
-  </section>
-</main>
+      <form class="composer" id="composer">
+        <label for="question" style="position: absolute; left: -9999px">Ask your agent</label>
+        <input id="question" autocomplete="off" placeholder="Ask your agent…">
+        <button class="send" id="sendBtn" type="submit" aria-label="Send">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0a0a0c" stroke-width="2.4"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 19V5M5 12l7-7 7 7" />
+          </svg>
+        </button>
+      </form>
+    </section>
+  </main>
 
-<script>
-// =====================================================================
-// 1. How each MCP tool looks. A tool you add to server.py still gets a
-//    tile, with a default icon and its function name.
-// =====================================================================
-const ICONS = {
-  weather: '<circle cx="8" cy="8" r="3"/><path d="M8 2.5v1M2.5 8h1M4.1 4.1l.7.7M11.9 4.1l-.7.7"/><path d="M9 20h8a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.2 2A3 3 0 0 0 9 20z"/>',
-  pen: '<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14.5 7.5l3 3"/>',
-  notes: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
-  calc: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7h7"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01" stroke-width="2.4"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
-  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h3"/>',
-  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.5 3.8 5.5 3.8 9s-1.2 6.5-3.8 9M12 3C9.4 5.5 8.2 8.5 8.2 12s1.2 6.5 3.8 9"/>',
-  folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>',
-  file: '<path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
-  tool: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5"/>',
-  spark: '<path d="M12 2c.6 4.6 3.4 7.4 8 8-4.6.6-7.4 3.4-8 8-.6-4.6-3.4-7.4-8-8 4.6-.6 7.4-3.4 8-8z"/>',
-  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
-};
-const LOOKS = {
-  get_weather: ["Weather", "weather"], save_note: ["Save note", "pen"], read_notes: ["Read notes", "notes"],
-  calculate: ["Calculator", "calc"], get_current_time: ["World clock", "clock"], days_between: ["Day counter", "calendar"],
-  search_wikipedia: ["Wikipedia", "globe"], list_files: ["File list", "folder"], read_file: ["File reader", "file"],
-};
-const look = name => {
-  const [label, icon] = LOOKS[name] || [name.replace(/_/g, " "), "tool"];
-  return { label, icon };
-};
-const svgIcon = (name, size, color) =>
-  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  <script>
+    // =====================================================================
+    // 1. How each MCP tool looks. A tool you add to server.py still gets a
+    //    tile, with a default icon and its function name.
+    // =====================================================================
+    const ICONS = {
+      weather: '<circle cx="8" cy="8" r="3"/><path d="M8 2.5v1M2.5 8h1M4.1 4.1l.7.7M11.9 4.1l-.7.7"/><path d="M9 20h8a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.2 2A3 3 0 0 0 9 20z"/>',
+      pen: '<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14.5 7.5l3 3"/>',
+      notes: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
+      calc: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7h7"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01" stroke-width="2.4"/>',
+      clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+      calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M8 14h3"/>',
+      globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.5 3.8 5.5 3.8 9s-1.2 6.5-3.8 9M12 3C9.4 5.5 8.2 8.5 8.2 12s1.2 6.5 3.8 9"/>',
+      folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>',
+      file: '<path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+      tool: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5"/>',
+      spark: '<path d="M12 2c.6 4.6 3.4 7.4 8 8-4.6.6-7.4 3.4-8 8-.6-4.6-3.4-7.4-8-8 4.6-.6 7.4-3.4 8-8z"/>',
+      user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+      link: '<path d="M10 13.5a4.5 4.5 0 0 0 6.4.4l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10.5a4.5 4.5 0 0 0-6.4-.4l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>',
+    };
+    const LOOKS = {
+      get_weather: ["Weather", "weather"], save_note: ["Save note", "pen"], read_notes: ["Read notes", "notes"],
+      calculate: ["Calculator", "calc"], get_current_time: ["World clock", "clock"], days_between: ["Day counter", "calendar"],
+      search_wikipedia: ["Wikipedia", "globe"], list_files: ["File list", "folder"], read_file: ["File reader", "file"],
+      fetch: ["Web fetch", "link"],
+    };
+    // Step 6b: which server owns each tool, and whether we wrote it ("yours")
+    // or installed it ("ready-made"). Filled from /api/tools at start.
+    const owner = {};          // tool name   -> server name
+    const kindOf = {};         // server name -> "yours" | "ready-made"
+    const look = name => {
+      const [label, icon] = LOOKS[name] || [name.replace(/_/g, " "), "tool"];
+      return { label, icon };
+    };
+    const svgIcon = (name, size, color) =>
+      `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const DEMO = new URLSearchParams(location.search).has("demo");
-const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const $ = id => document.getElementById(id);
-const wait = ms => new Promise(r => setTimeout(r, ms));
-const COLORS = { app: "#5be3ff", agent: "#a78bfa", mcp: "#fbbf24" };
+    const DEMO = new URLSearchParams(location.search).has("demo");
+    const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const $ = id => document.getElementById(id);
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const COLORS = { app: "#5be3ff", agent: "#a78bfa", mcp: "#fbbf24" };
 
-// =====================================================================
-// 2. Draw the stack: three glass layers in isometric 3D, built from the
-//    tool list the server sends, so any number of tools fits.
-// =====================================================================
-const stack = $("stack");
-let geo = null;           // positions the animations need
-const tiles = {};         // tool name -> { lit, beam }
+    // =====================================================================
+    // 2. Draw the stack: three glass layers in isometric 3D, built from the
+    //    tool list the server sends, so any number of tools fits.
+    // =====================================================================
+    const stack = $("stack");
+    let geo = null;           // positions the animations need
+    const tiles = {};         // tool name -> { lit, beam }
 
-function drawStack(tools) {
-  const n = Math.max(tools.length, 1);
-  const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
-  const gap = 1.3, half = 0.42;
-  const S = ((Math.max(cols, rows) - 1) / 2) * gap + 0.62;
-  const k = Math.min(1, 1.92 / S);                // shrink if there are many tools
-  const u1 = 50 * k, u2 = 25 * k, Z = { app: 220, agent: 110, mcp: 0 };
-  const ox = 440, oy = 332;
-  const p = (gx, gy, z = 0) => [ox + (gx - gy) * u1, oy + (gx + gy) * u2 - z];
-  const pts = (list, z) => list.map(([x, y]) => p(x, y, z).map(v => v.toFixed(1)).join(",")).join(" ");
-  const box = (gx, gy, a, h, faces, z, stroke) => {
-    const c = (dx, dy, zz) => p(gx + dx, gy + dy, zz).map(v => v.toFixed(1)).join(",");
-    return `<polygon points="${[c(-a, a, z), c(a, a, z), c(a, a, z + h), c(-a, a, z + h)].join(" ")}" fill="${faces[0]}"/>` +
-           `<polygon points="${[c(a, a, z), c(a, -a, z), c(a, -a, z + h), c(a, a, z + h)].join(" ")}" fill="${faces[1]}"/>` +
-           `<polygon points="${[c(-a, -a, z + h), c(-a, a, z + h), c(a, a, z + h), c(a, -a, z + h)].join(" ")}" fill="${faces[2]}" stroke="${stroke}" stroke-width="1"/>`;
-  };
-  const slab = (layer, fill) => {
-    const z = Z[layer], col = COLORS[layer];
-    let out = box(0, 0, S, 7, ["rgba(24,26,30,0.92)", "rgba(32,34,40,0.92)", fill], z - 7, col);
-    out += `<polygon points="${pts([[-S, -S], [-S, S], [S, S], [S, -S]], z)}" fill="none" stroke="${col}" stroke-width="1.5" style="filter: drop-shadow(0 0 8px ${col})"/>`;
-    for (const t of [-1, 0, 1]) {
-      const a = p(t * S / 1.5, -S, z), b = p(t * S / 1.5, S, z), c = p(-S, t * S / 1.5, z), d = p(S, t * S / 1.5, z);
-      out += `<path d="M${a} L${b} M${c} L${d}" stroke="${col}" stroke-opacity="0.12" fill="none"/>`;
-    }
-    return out;
-  };
+    function drawStack(tools, servers) {
+      // Step 6b: one block of tiles per MCP server, side by side.
+      const groups = [];
+      for (const sv of servers || []) {
+        const own = tools.filter(t => t.server === sv.name);
+        if (own.length) groups.push({ name: sv.name, tools: own });
+      }
+      const rest = tools.filter(t => !groups.some(g => g.name === t.server));
+      if (rest.length || !groups.length) groups.push({ name: null, tools: rest });
+      const zoned = groups.length > 1;                 // draw outlines only for 2+ servers
 
-  const [mx, my] = p(0, 0, Z.agent), [tx, ty] = p(0, 0, Z.app);
-  // Grid spots, front first: the back corner sits under Gemini and is half
-  // hidden, so the first tools in server.py get the front spots.
-  const grid = [];
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
-    grid.push({ gx: (c - (cols - 1) / 2) * gap, gy: (r - (rows - 1) / 2) * gap });
-  grid.sort((a, b) => (b.gx + b.gy) - (a.gx + a.gy) || a.gx - b.gx);
-  const spots = tools.map((t, i) => ({ name: t.name, ...grid[i] }));
+      const gap = 1.3, half = 0.42, apart = 0.55;      // apart: extra space between servers
+      const back = 0.62, front = 1.05;                 // zone padding; front leaves room for tile names
+      const spots = [], zones = [];
+      let x = 0, deepest = 0;
+      for (const g of groups) {
+        const n = Math.max(g.tools.length, 1);
+        const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+        // Grid spots, front first: the back corner sits under Gemini and is half
+        // hidden, so the first tools of each server get the front spots.
+        const cells = [];
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push({ c, r });
+        cells.sort((a, b) => (b.c + b.r) - (a.c + a.r) || a.c - b.c);
+        g.tools.forEach((t, i) => spots.push({
+          name: t.name, gx: x + cells[i].c * gap, gy: (cells[i].r - (rows - 1) / 2) * gap,
+        }));
+        const w = (cols - 1) * gap, d = (rows - 1) * gap;
+        zones.push({ name: g.name, x0: x, x1: x + w, y0: -d / 2, y1: d / 2 });
+        deepest = Math.max(deepest, d);
+        x += w + gap + apart;
+      }
+      // centre everything on the middle of the slab
+      const span = zones[zones.length - 1].x1, shift = span / 2;
+      spots.forEach(s => { s.gx -= shift; });
+      zones.forEach(z => { z.x0 -= shift; z.x1 -= shift; });
+      let Sx = span / 2 + 0.62, Sy = deepest / 2 + 0.62;
+      if (zoned) { Sx += front - 0.62 + 0.12; Sy += front - 0.62 + 0.5; }   // room for the server names
+      else { Sx = Sy = Math.max(Sx, Sy); }             // one server: square, as before
+      // Height of the drawing: the slabs plus two layer gaps must fit in 412 px.
+      // With several servers the layers sit a little closer, so the tiles stay big.
+      const G = zoned ? 96 : 110;                       // gap between layers
+      const k = Math.min(1, (412 - 2 * G) / (50 * (Sx + Sy)));   // shrink if there are many tools
+      const u1 = 50 * k, u2 = 25 * k, Z = { app: 2 * G, agent: G, mcp: 0 };
+      const ox = 440, oy = 16 + (Sx + Sy) * u2 + 2 * G;
+      const p = (gx, gy, z = 0) => [ox + (gx - gy) * u1, oy + (gx + gy) * u2 - z];
+      const pts = (list, z) => list.map(([x, y]) => p(x, y, z).map(v => v.toFixed(1)).join(",")).join(" ");
+      const box = (gx, gy, a, b, h, faces, z, stroke) => {
+        const c = (dx, dy, zz) => p(gx + dx, gy + dy, zz).map(v => v.toFixed(1)).join(",");
+        return `<polygon points="${[c(-a, b, z), c(a, b, z), c(a, b, z + h), c(-a, b, z + h)].join(" ")}" fill="${faces[0]}"/>` +
+          `<polygon points="${[c(a, b, z), c(a, -b, z), c(a, -b, z + h), c(a, b, z + h)].join(" ")}" fill="${faces[1]}"/>` +
+          `<polygon points="${[c(-a, -b, z + h), c(-a, b, z + h), c(a, b, z + h), c(a, -b, z + h)].join(" ")}" fill="${faces[2]}" stroke="${stroke}" stroke-width="1"/>`;
+      };
+      const slab = (layer, fill) => {
+        const z = Z[layer], col = COLORS[layer];
+        let out = box(0, 0, Sx, Sy, 7, ["rgba(24,26,30,0.92)", "rgba(32,34,40,0.92)", fill], z - 7, col);
+        out += `<polygon points="${pts([[-Sx, -Sy], [-Sx, Sy], [Sx, Sy], [Sx, -Sy]], z)}" fill="none" stroke="${col}" stroke-width="1.5" style="filter: drop-shadow(0 0 8px ${col})"/>`;
+        for (const t of [-1, 0, 1]) {
+          const a = p(t * Sx / 1.5, -Sy, z), b = p(t * Sx / 1.5, Sy, z), c = p(-Sx, t * Sy / 1.5, z), d = p(Sx, t * Sy / 1.5, z);
+          out += `<path d="M${a} L${b} M${c} L${d}" stroke="${col}" stroke-opacity="0.12" fill="none"/>`;
+        }
+        return out;
+      };
 
-  let svg = `<defs>
+      const [mx, my] = p(0, 0, Z.agent), [tx, ty] = p(0, 0, Z.app);
+
+      let svg = `<defs>
     <linearGradient id="g-down" gradientUnits="userSpaceOnUse" x1="0" y1="${my}" x2="0" y2="${oy}"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#fbbf24"/></linearGradient>
     <linearGradient id="g-up" gradientUnits="userSpaceOnUse" x1="0" y1="${oy}" x2="0" y2="${my}"><stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#5be3ff"/></linearGradient>
     <linearGradient id="g-ask" gradientUnits="userSpaceOnUse" x1="0" y1="${ty}" x2="0" y2="${my}"><stop offset="0" stop-color="#5be3ff"/><stop offset="1" stop-color="#a78bfa"/></linearGradient>
@@ -319,358 +986,388 @@ function drawStack(tools) {
     <radialGradient id="g-orb" cx="38%" cy="34%" r="70%"><stop offset="0" stop-color="#f5f0ff"/><stop offset="0.22" stop-color="#c4b5fd"/><stop offset="0.6" stop-color="#7c5cf0"/><stop offset="1" stop-color="#2e1f75"/></radialGradient>
   </defs>`;
 
-  // bottom layer and its tool tiles, back to front
-  svg += slab("mcp", "rgba(251,191,36,0.06)");
-  const sorted = [...spots].sort((a, b) => (a.gx + a.gy) - (b.gx + b.gy));
-  let tileArt = "", lits = "", labels = "", guides = "", beams = "";
-  for (const s of sorted) {
-    const { label, icon } = look(s.name);
-    const h = 9;
-    tileArt += box(s.gx, s.gy, half, h, ["#2a2010", "#3a2c14", "#4a3818"], 0, "rgba(251,191,36,0.5)");
-    tileArt += `<polygon class="tile-lit" data-tool="${esc(s.name)}" points="${pts([[s.gx - half, s.gy - half], [s.gx - half, s.gy + half], [s.gx + half, s.gy + half], [s.gx + half, s.gy - half]], h)}" fill="#fbbf24" style="filter: drop-shadow(0 0 12px #fbbf24)"/>`;
-    const [x, y] = p(s.gx, s.gy, h);
-    labels += `<svg x="${x - 8}" y="${y - 8}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffe7b0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[icon]}</svg>`;
-    labels += `<text x="${x}" y="${y + 21}" text-anchor="middle" font-size="10" fill="#e9ddc0">${esc(label)}</text>`;
-    guides += `<path d="M${mx} ${my} L${x} ${y}" stroke="rgba(220,220,230,0.10)" stroke-width="1.2" stroke-dasharray="3 6" fill="none"/>`;
-    beams += `<path class="beam" data-tool="${esc(s.name)}" pathLength="100" stroke-dasharray="24 100" d="M${mx} ${my} L${x} ${y}"/>`;
-  }
-  svg += tileArt + guides + beams;
+      // bottom layer and its tool tiles, back to front
+      svg += slab("mcp", "rgba(251,191,36,0.06)");
+      if (zoned) {
+        // Step 6b: an outline around each server's tiles, with its name along the front edge.
+        const angle = Math.atan2(u2, u1) * 180 / Math.PI;
+        for (const z of zones) {
+          svg += `<polygon points="${pts([[z.x0 - back, z.y0 - back], [z.x0 - back, z.y1 + front], [z.x1 + front, z.y1 + front], [z.x1 + front, z.y0 - back]], 0)}" fill="rgba(251,191,36,0.04)" stroke="rgba(251,191,36,0.6)" stroke-width="1.2" stroke-dasharray="5 4"/>`;
+          const [lx, ly] = p(z.x0 - back + 0.12, z.y1 + front + 0.36, 0);
+          svg += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" transform="rotate(${angle.toFixed(2)} ${lx.toFixed(1)} ${ly.toFixed(1)})" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#fbbf24">${esc(z.name || "")}</text>`;
+        }
+      }
+      const sorted = [...spots].sort((a, b) => (a.gx + a.gy) - (b.gx + b.gy));
+      let tileArt = "", lits = "", labels = "", guides = "", beams = "";
+      for (const s of sorted) {
+        const { label, icon } = look(s.name);
+        const h = 9;
+        tileArt += box(s.gx, s.gy, half, half, h, ["#2a2010", "#3a2c14", "#4a3818"], 0, "rgba(251,191,36,0.5)");
+        tileArt += `<polygon class="tile-lit" data-tool="${esc(s.name)}" points="${pts([[s.gx - half, s.gy - half], [s.gx - half, s.gy + half], [s.gx + half, s.gy + half], [s.gx + half, s.gy - half]], h)}" fill="#fbbf24" style="filter: drop-shadow(0 0 12px #fbbf24)"/>`;
+        const [x, y] = p(s.gx, s.gy, h);
+        labels += `<svg x="${x - 8}" y="${y - 8}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffe7b0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[icon]}</svg>`;
+        labels += `<text x="${x}" y="${y + 21}" text-anchor="middle" font-size="10" fill="#e9ddc0">${esc(label)}</text>`;
+        guides += `<path d="M${mx} ${my} L${x} ${y}" stroke="rgba(220,220,230,0.10)" stroke-width="1.2" stroke-dasharray="3 6" fill="none"/>`;
+        beams += `<path class="beam" data-tool="${esc(s.name)}" pathLength="100" stroke-dasharray="24 100" d="M${mx} ${my} L${x} ${y}"/>`;
+      }
+      svg += tileArt + guides + beams;
 
-  // middle layer: Gemini
-  svg += slab("agent", "rgba(167,139,250,0.10)");
-  const rx = 0.95 * u1 * Math.SQRT2, ry = 0.95 * u2 * Math.SQRT2;
-  svg += `<ellipse class="think-ring" cx="${mx}" cy="${my}" rx="${rx * 1.25}" ry="${ry * 1.25}" fill="none" stroke="#c4b5fd" stroke-width="2"/>`;
-  svg += `<ellipse class="orbit" cx="${mx}" cy="${my}" rx="${rx}" ry="${ry}" fill="none" stroke="rgba(196,181,253,0.7)" stroke-width="1.5" stroke-dasharray="30 12"/>`;
-  svg += `<circle class="orb" cx="${mx}" cy="${my}" r="23" fill="url(#g-orb)"/>`;
-  svg += `<text x="${mx + 30}" y="${my + 4}" font-size="13" font-weight="600" fill="#ecebff">Gemini</text>`;
+      // middle layer: Gemini
+      svg += slab("agent", "rgba(167,139,250,0.10)");
+      const rx = 0.95 * u1 * Math.SQRT2, ry = 0.95 * u2 * Math.SQRT2;
 
-  // the path between your app and Gemini
-  svg += `<path d="M${tx} ${ty} L${mx} ${my}" stroke="rgba(200,230,255,0.14)" stroke-width="1.2" stroke-dasharray="3 6" fill="none"/>`;
-  svg += `<path class="beam" id="beam-top" pathLength="100" stroke-dasharray="24 100" d="M${tx} ${ty} L${mx} ${my}"/>`;
+      // the path between your app and Gemini
+      svg += `<path d="M${tx} ${ty} L${mx} ${my}" stroke="rgba(200,230,255,0.14)" stroke-width="1.2" stroke-dasharray="3 6" fill="none"/>`;
+      svg += `<path class="beam" id="beam-top" pathLength="100" stroke-dasharray="24 100" d="M${tx} ${ty} L${mx} ${my}"/>`;
 
-  // top layer: your app
-  svg += slab("app", "rgba(91,227,255,0.07)");
-  svg += `<rect x="${tx - 21}" y="${ty - 21}" width="42" height="42" rx="13" fill="rgba(14,40,56,0.9)" stroke="#5be3ff" style="filter: drop-shadow(0 0 10px rgba(91,227,255,0.5))"/>`;
-  svg += `<svg x="${tx - 10}" y="${ty - 10}" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#cff7ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS.user}</svg>`;
-  svg += `<text x="${tx + 30}" y="${ty + 4}" font-size="13" font-weight="600" fill="#ecebff">You ask a question</text>`;
-  svg += labels;
+      // top layer: your app
+      svg += slab("app", "rgba(91,227,255,0.07)");
+      // Gemini's orb is drawn after the glass above it, so it is never cut by an edge.
+      svg += `<ellipse class="think-ring" cx="${mx}" cy="${my}" rx="${rx * 1.25}" ry="${ry * 1.25}" fill="none" stroke="#c4b5fd" stroke-width="2"/>`;
+      svg += `<ellipse class="orbit" cx="${mx}" cy="${my}" rx="${rx}" ry="${ry}" fill="none" stroke="rgba(196,181,253,0.7)" stroke-width="1.5" stroke-dasharray="30 12"/>`;
+      svg += `<circle class="orb" cx="${mx}" cy="${my}" r="23" fill="url(#g-orb)"/>`;
+      svg += `<rect x="${tx - 21}" y="${ty - 21}" width="42" height="42" rx="13" fill="rgba(14,40,56,0.9)" stroke="#5be3ff" style="filter: drop-shadow(0 0 10px rgba(91,227,255,0.5))"/>`;
+      svg += `<svg x="${tx - 10}" y="${ty - 10}" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#cff7ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS.user}</svg>`;
+      svg += `<text x="${tx + 30}" y="${ty + 4}" font-size="13" font-weight="600" fill="#ecebff">You ask a question</text>`;
+      // Gemini's name is drawn last, so the glass layer above never hides it.
+      svg += `<text x="${mx + 30}" y="${my + 4}" font-size="13" font-weight="600" fill="#ecebff" style="paint-order: stroke" stroke="#121316" stroke-width="3">Gemini</text>`;
+      svg += labels;
 
-  // layer names on the left
-  const side = (layer, title, sub) => {
-    const [x, y] = p(-S, S, Z[layer]);
-    return `<text x="20" y="${y - 6}" font-size="14" font-weight="600" fill="${COLORS[layer]}">${title}</text>` +
-           `<text x="20" y="${y + 10}" font-size="11.5" fill="#9ca0a8">${sub}</text>` +
-           `<line x1="160" y1="${y}" x2="${x - 8}" y2="${y}" stroke="${COLORS[layer]}" stroke-opacity="0.5"/>`;
-  };
-  svg += side("app", "Your app", "web_app.py, index.html");
-  svg += side("agent", "Agent loop", "chat.py, Gemini");
-  svg += side("mcp", "MCP server", `server.py, ${tools.length} tools`);
+      // layer names on the left
+      const side = (layer, title, subs) => {
+        const [x, y] = p(-Sx, Sy, Z[layer]);
+        let out = `<text x="20" y="${y - 6}" font-size="14" font-weight="600" fill="${COLORS[layer]}">${title}</text>`;
+        subs.forEach((sub, i) => { out += `<text x="20" y="${y + 10 + i * 15}" font-size="11.5" fill="#9ca0a8">${esc(sub)}</text>`; });
+        return out + `<line x1="168" y1="${y}" x2="${x - 8}" y2="${y}" stroke="${COLORS[layer]}" stroke-opacity="0.5"/>`;
+      };
+      svg += side("app", "Your app", ["web_app.py, index.html"]);
+      svg += side("agent", "Agent loop", ["chat.py, Gemini"]);
+      svg += zoned
+        ? side("mcp", "MCP servers", zones.map(z => `${z.name}: ${kindOf[z.name] || "server"}, ${plural(groups.find(g => g.name === z.name).tools.length, "tool")}`))
+        : side("mcp", "MCP server", [`server.py, ${plural(tools.length, "tool")}`]);
 
-  stack.innerHTML = svg;
-  for (const t of tools) {
-    tiles[t.name] = {
-      lit: stack.querySelector(`.tile-lit[data-tool="${CSS.escape(t.name)}"]`),
-      beam: stack.querySelector(`.beam[data-tool="${CSS.escape(t.name)}"]`),
+      stack.innerHTML = svg;
+      for (const t of tools) {
+        tiles[t.name] = {
+          lit: stack.querySelector(`.tile-lit[data-tool="${CSS.escape(t.name)}"]`),
+          beam: stack.querySelector(`.beam[data-tool="${CSS.escape(t.name)}"]`),
+        };
+      }
+      geo = { top: $("beam-top") };
+    }
+
+    // A beam of light travels along a path. forward = in the path's direction.
+    async function beam(path, gradient, forward, duration = 850) {
+      if (!path) return;
+      if (REDUCED) { await wait(150); return; }
+      path.setAttribute("stroke", `url(#${gradient})`);
+      path.style.filter = `drop-shadow(0 0 6px ${gradient === "g-down" ? "#fbbf24" : "#5be3ff"})`;
+      path.style.opacity = 1;
+      const a = path.animate(
+        [{ strokeDashoffset: forward ? "18" : "-100" }, { strokeDashoffset: forward ? "-100" : "18" }],
+        { duration, easing: "cubic-bezier(.45,.05,.35,1)" }
+      );
+      await a.finished;
+      path.style.opacity = 0;
+    }
+
+    // =====================================================================
+    // 3. Metrics and log
+    // =====================================================================
+    let maxSteps = 8;
+    const run = { calls: 0, steps: 0, tokens: 0 };
+    function resetRun() {
+      Object.assign(run, { calls: 0, steps: 0, tokens: 0 });
+      showMetrics();
+    }
+    function showMetrics() {
+      $("mCalls").textContent = run.calls;
+      $("mSteps").textContent = `${run.steps}/${maxSteps}`;
+      $("mTokens").textContent = run.tokens ? run.tokens.toLocaleString() : "—";
+      const pct = Math.round((run.steps / maxSteps) * 100);
+      $("mBudget").textContent = `${pct}%`;
+      $("mBar").style.width = `${pct}%`;
+    }
+    const logBox = $("log");
+    function log(who, message) {
+      logBox.querySelector(".empty")?.remove();
+      const t = new Date().toTimeString().slice(0, 8);
+      const row = document.createElement("div");
+      row.innerHTML = `<span class="t">${t}</span><span class="who" style="color: ${COLORS[who]}">${who}</span><span class="msg"></span>`;
+      row.querySelector(".msg").textContent = message;
+      row.title = message;
+      logBox.appendChild(row);
+      while (logBox.children.length > 80) logBox.firstChild.remove();
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    // =====================================================================
+    // 4. Chat
+    // =====================================================================
+    const messages = $("messages");
+    // Gemini sometimes writes maths as LaTeX ($\pi/2$). Turn the common parts
+    // into normal symbols so the chat shows π/2 instead of code.
+    const LATEX = {
+      pi: "π", theta: "θ", alpha: "α", beta: "β", lambda: "λ", mu: "μ", sigma: "σ", infty: "∞",
+      times: "×", cdot: "·", div: "÷", pm: "±", le: "≤", leq: "≤", ge: "≥", geq: "≥", neq: "≠", approx: "≈", degree: "°", circ: "°"
     };
-  }
-  geo = { top: $("beam-top") };
-}
+    const SUP = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "n": "ⁿ", "-": "⁻" };
+    function plainMath(text) {
+      const tidy = m => m
+        .replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, "($1)/($2)")
+        .replace(/\\sqrt\{([^{}]*)\}/g, "√($1)")
+        .replace(/\\([a-zA-Z]+)/g, (all, w) => LATEX[w] ?? w)
+        .replace(/\^\{?([0-9n-]+)\}?/g, (all, p) => [...p].every(ch => SUP[ch]) ? [...p].map(ch => SUP[ch]).join("") : "^" + p)
+        .replace(/[{}]/g, "")
+        .replace(/\((\w)\)\/\((\w)\)/g, "$1/$2");
+      return text
+        .replace(/\$\$([^$]+)\$\$/g, (all, m) => tidy(m))
+        .replace(/\$([^$\n]+)\$/g, (all, m) => /[\\^_{]/.test(m) ? tidy(m) : all)   // only real maths, not prices like $5
+        .replace(/\\\((.+?)\\\)/g, (all, m) => tidy(m));
+    }
+    const format = s => esc(plainMath(s))
+      .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/^\s*[*-] /gm, "• ")
+      .replace(/\n/g, "<br>");
+    const scrollDown = () => { messages.scrollTop = messages.scrollHeight; };
 
-// A beam of light travels along a path. forward = in the path's direction.
-async function beam(path, gradient, forward, duration = 850) {
-  if (!path) return;
-  if (REDUCED) { await wait(150); return; }
-  path.setAttribute("stroke", `url(#${gradient})`);
-  path.style.filter = `drop-shadow(0 0 6px ${gradient === "g-down" ? "#fbbf24" : "#5be3ff"})`;
-  path.style.opacity = 1;
-  const a = path.animate(
-    [{ strokeDashoffset: forward ? "18" : "-100" }, { strokeDashoffset: forward ? "-100" : "18" }],
-    { duration, easing: "cubic-bezier(.45,.05,.35,1)" }
-  );
-  await a.finished;
-  path.style.opacity = 0;
-}
+    let turn = null;          // the assistant's reply area for the current question
+    const cards = {};         // tool name -> its card in the current turn
 
-// =====================================================================
-// 3. Metrics and log
-// =====================================================================
-let maxSteps = 8;
-const run = { calls: 0, steps: 0, tokens: 0 };
-function resetRun() {
-  Object.assign(run, { calls: 0, steps: 0, tokens: 0 });
-  showMetrics();
-}
-function showMetrics() {
-  $("mCalls").textContent = run.calls;
-  $("mSteps").textContent = `${run.steps}/${maxSteps}`;
-  $("mTokens").textContent = run.tokens ? run.tokens.toLocaleString() : "—";
-  const pct = Math.round((run.steps / maxSteps) * 100);
-  $("mBudget").textContent = `${pct}%`;
-  $("mBar").style.width = `${pct}%`;
-}
-const logBox = $("log");
-function log(who, message) {
-  logBox.querySelector(".empty")?.remove();
-  const t = new Date().toTimeString().slice(0, 8);
-  const row = document.createElement("div");
-  row.innerHTML = `<span class="t">${t}</span><span class="who" style="color: ${COLORS[who]}">${who}</span><span class="msg"></span>`;
-  row.querySelector(".msg").textContent = message;
-  row.title = message;
-  logBox.appendChild(row);
-  while (logBox.children.length > 80) logBox.firstChild.remove();
-  logBox.scrollTop = logBox.scrollHeight;
-}
+    function addYou(text) {
+      $("welcome")?.remove();
+      const el = document.createElement("div");
+      el.className = "you";
+      el.textContent = text;
+      messages.appendChild(el);
+    }
+    function startTurn() {
+      const el = document.createElement("div");
+      el.className = "turn";
+      el.innerHTML = `<span class="avatar">${svgIcon("spark", 15, "#a78bfa")}</span><div class="turn-body"><div class="thinking-line"><span class="shimmer">Thinking</span></div></div>`;
+      messages.appendChild(el);
+      turn = el.querySelector(".turn-body");
+      scrollDown();
+    }
+    const thinkingLine = on => {
+      const line = turn?.querySelector(".thinking-line");
+      if (line) line.style.display = on ? "" : "none";
+    };
+    const formatArgs = args => Object.entries(args || {}).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", ") || "none";
 
-// =====================================================================
-// 4. Chat
-// =====================================================================
-const messages = $("messages");
-// Gemini sometimes writes maths as LaTeX ($\pi/2$). Turn the common parts
-// into normal symbols so the chat shows π/2 instead of code.
-const LATEX = { pi: "π", theta: "θ", alpha: "α", beta: "β", lambda: "λ", mu: "μ", sigma: "σ", infty: "∞",
-  times: "×", cdot: "·", div: "÷", pm: "±", le: "≤", leq: "≤", ge: "≥", geq: "≥", neq: "≠", approx: "≈", degree: "°", circ: "°" };
-const SUP = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "n": "ⁿ", "-": "⁻" };
-function plainMath(text) {
-  const tidy = m => m
-    .replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, "($1)/($2)")
-    .replace(/\\sqrt\{([^{}]*)\}/g, "√($1)")
-    .replace(/\\([a-zA-Z]+)/g, (all, w) => LATEX[w] ?? w)
-    .replace(/\^\{?([0-9n-]+)\}?/g, (all, p) => [...p].every(ch => SUP[ch]) ? [...p].map(ch => SUP[ch]).join("") : "^" + p)
-    .replace(/[{}]/g, "")
-    .replace(/\((\w)\)\/\((\w)\)/g, "$1/$2");
-  return text
-    .replace(/\$\$([^$]+)\$\$/g, (all, m) => tidy(m))
-    .replace(/\$([^$\n]+)\$/g, (all, m) => /[\\^_{]/.test(m) ? tidy(m) : all)   // only real maths, not prices like $5
-    .replace(/\\\((.+?)\\\)/g, (all, m) => tidy(m));
-}
-const format = s => esc(plainMath(s))
-  .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
-  .replace(/`([^`]+)`/g, "<code>$1</code>")
-  .replace(/^\s*[*-] /gm, "• ")
-  .replace(/\n/g, "<br>");
-const scrollDown = () => { messages.scrollTop = messages.scrollHeight; };
-
-let turn = null;          // the assistant's reply area for the current question
-const cards = {};         // tool name -> its card in the current turn
-
-function addYou(text) {
-  $("welcome")?.remove();
-  const el = document.createElement("div");
-  el.className = "you";
-  el.textContent = text;
-  messages.appendChild(el);
-}
-function startTurn() {
-  const el = document.createElement("div");
-  el.className = "turn";
-  el.innerHTML = `<span class="avatar">${svgIcon("spark", 15, "#a78bfa")}</span><div class="turn-body"><div class="thinking-line"><span class="shimmer">Thinking</span></div></div>`;
-  messages.appendChild(el);
-  turn = el.querySelector(".turn-body");
-  scrollDown();
-}
-const thinkingLine = on => {
-  const line = turn?.querySelector(".thinking-line");
-  if (line) line.style.display = on ? "" : "none";
-};
-const formatArgs = args => Object.entries(args || {}).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", ") || "none";
-
-function addCard(name, args) {
-  const { label, icon } = look(name);
-  const el = document.createElement("div");
-  el.className = "tool-card running";
-  el.innerHTML = `<div class="ring"><i></i></div>
+    function addCard(name, args, server) {
+      const { label, icon } = look(name);
+      const el = document.createElement("div");
+      el.className = "tool-card running";
+      el.innerHTML = `<div class="ring"><i></i></div>
     <div class="card-body">
       <div class="card-top">
         <span class="tool-ico">${svgIcon(icon, 15, "#fbbf24")}</span>
         <span class="card-title"><span class="shimmer"></span></span>
         <span class="card-status"><span class="spinner"></span></span>
       </div>
-      <div class="card-grid"><span>Input</span><code></code><span>Result</span><span class="res">Working…</span></div>
+      <div class="card-grid"><span>Server</span><span class="srv"></span><span>Input</span><code></code><span>Result</span><span class="res">Working…</span></div>
     </div>`;
-  el.querySelector(".shimmer").textContent = `Using ${label}`;
-  el.querySelector("code").textContent = formatArgs(args);
-  turn.insertBefore(el, turn.querySelector(".thinking-line"));
-  cards[name] = el;
-  scrollDown();
-}
-function finishCard(name, result, ms) {
-  const el = cards[name];
-  if (!el) return;
-  const failed = /^error/i.test(result.trim());
-  el.classList.remove("running");
-  if (failed) el.classList.add("failed");
-  el.querySelector(".card-title").textContent = `Used ${look(name).label}`;
-  const first = result.trim().split("\n")[0];
-  el.querySelector(".res").textContent = first.length > 180 ? first.slice(0, 178) + "…" : first;
-  el.querySelector(".card-status").innerHTML =
-    `${(ms / 1000).toFixed(2)} s<span class="tick ${failed ? "bad" : ""}"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="${failed ? "#ff7a8a" : "#4ade80"}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${failed ? '<path d="M6 6l12 12M18 6L6 18"/>' : '<path d="M5 12l5 5 9-10"/>'}</svg></span>`;
-}
-function addAnswer(text, isError) {
-  thinkingLine(false);
-  const el = document.createElement("div");
-  el.className = isError ? "error" : "answer";
-  if (isError) el.textContent = text; else el.innerHTML = format(text);
-  turn.appendChild(el);
-  scrollDown();
-}
-
-// =====================================================================
-// 5. Events from the agent become animations, one after another.
-// =====================================================================
-let playing = Promise.resolve();
-const play = ev => (playing = playing.then(() => handle(ev)).catch(console.error));
-
-async function handle(ev) {
-  if (ev.type === "ask") {
-    log("app", "question received");
-    await beam(geo.top, "g-ask", true);
-  }
-  else if (ev.type === "thinking") {
-    stack.classList.add("thinking");
-    thinkingLine(true);
-    run.steps = ev.step; showMetrics();
-    log("agent", `step ${ev.step}: thinking`);
-    await wait(250);
-  }
-  else if (ev.type === "usage") {
-    run.tokens += ev.tokens || 0; showMetrics();
-  }
-  else if (ev.type === "tool_start") {
-    stack.classList.remove("thinking");
-    thinkingLine(false);
-    run.calls += 1; showMetrics();
-    const args = Object.values(ev.args || {}).map(v => JSON.stringify(v)).join(", ");
-    log("agent", `call ${ev.name}(${args})`);
-    addCard(ev.name, ev.args);
-    tiles[ev.name]?.lit?.classList.add("on");
-    await beam(tiles[ev.name]?.beam, "g-down", true);
-  }
-  else if (ev.type === "tool_end") {
-    const result = String(ev.result || "");
-    const ms = ev.ms ?? 0;
-    finishCard(ev.name, result, ms);
-    $("mLatency").textContent = `${(ms / 1000).toFixed(2)} s`;
-    const failed = /^error/i.test(result.trim());
-    log("mcp", `${ev.name} ${failed ? "failed" : "ok"}, ${(ms / 1000).toFixed(2)} s`);
-    await beam(tiles[ev.name]?.beam, "g-up", false);
-    tiles[ev.name]?.lit?.classList.remove("on");
-    thinkingLine(true);
-  }
-  else if (ev.type === "answer") {
-    stack.classList.remove("thinking");
-    await beam(geo.top, "g-answer", false);
-    addAnswer(ev.text, false);
-    log("app", "answer shown");
-  }
-  else if (ev.type === "error") {
-    stack.classList.remove("thinking");
-    Object.values(tiles).forEach(t => t.lit?.classList.remove("on"));
-    addAnswer(ev.text, true);
-    log("app", "stopped with an error");
-  }
-}
-
-// Read the live events web_app.py streams while the agent works.
-async function stream(text) {
-  let res;
-  try {
-    res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
-  } catch {
-    play({ type: "error", text: "Can't reach the agent. Check that web_app.py is still running in the terminal." });
-    return;
-  }
-  const started = {};        // measure tool time when events arrive, not after animations
-  const reader = res.body.getReader(), decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let cut;
-    while ((cut = buffer.indexOf("\n\n")) >= 0) {
-      const chunk = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
-      if (!chunk.startsWith("data: ")) continue;
-      const ev = JSON.parse(chunk.slice(6));
-      if (ev.type === "tool_start") started[ev.name] = performance.now();
-      if (ev.type === "tool_end") ev.ms = performance.now() - (started[ev.name] ?? performance.now());
-      play(ev);
+      el.querySelector(".shimmer").textContent = `Using ${label}`;
+      el.querySelector("code").textContent = formatArgs(args);
+      el.querySelector(".srv").textContent = kindOf[server] ? `${server} (${kindOf[server]})` : server;
+      turn.insertBefore(el, turn.querySelector(".thinking-line"));
+      cards[name] = el;
+      scrollDown();
     }
-  }
-}
-
-// Demo mode (?demo): a sample run with no server or API key.
-async function demo() {
-  const evs = [
-    { type: "thinking", step: 1 }, { type: "usage", tokens: 412 },
-    { type: "tool_start", name: "get_weather", args: { city: "Delhi" } },
-    { type: "tool_end", name: "get_weather", result: "Delhi, India: 15.4 C, humidity 93%, wind 4.6 km/h", ms: 2720 },
-    { type: "thinking", step: 2 }, { type: "usage", tokens: 455 },
-    { type: "tool_start", name: "save_note", args: { text: "Delhi: 15.4 C, humidity 93%" } },
-    { type: "tool_end", name: "save_note", result: "Saved: Delhi: 15.4 C, humidity 93%", ms: 81 },
-    { type: "thinking", step: 3 }, { type: "usage", tokens: 417 },
-    { type: "answer", text: "It's **15.4 °C** in Delhi with 93% humidity. I saved that to your notes.\n\nThis was demo mode, so no real tools ran." },
-  ];
-  for (const e of evs) { play(e); await wait(30); }
-}
-
-async function ask(text) {
-  text = text.trim();
-  if (!text || $("sendBtn").disabled) return;
-  $("question").value = "";
-  $("sendBtn").disabled = true;
-  addYou(text);
-  startTurn();
-  resetRun();
-  Object.keys(cards).forEach(k => delete cards[k]);
-  play({ type: "ask" });
-  try {
-    if (DEMO) await demo(); else await stream(text);
-    await playing;
-  } finally {
-    stack.classList.remove("thinking");
-    thinkingLine(false);
-    $("sendBtn").disabled = false;
-    $("question").focus();
-  }
-}
-
-$("composer").addEventListener("submit", e => { e.preventDefault(); ask($("question").value); });
-document.querySelectorAll(".suggestion").forEach(b => b.addEventListener("click", () => ask(b.textContent)));
-$("clearBtn").addEventListener("click", async () => {
-  if (!DEMO) await fetch("/api/clear", { method: "POST" }).catch(() => {});
-  messages.innerHTML = "";
-  const note = document.createElement("div");
-  note.className = "welcome";
-  note.textContent = "Memory cleared. The conversation is forgotten; your saved notes are still there.";
-  messages.appendChild(note);
-  resetRun();
-  $("mLatency").textContent = "—";
-  log("app", "memory cleared");
-});
-
-// =====================================================================
-// 6. Start: ask the server which tools exist, then draw the stack.
-// =====================================================================
-(async () => {
-  const fallback = Object.keys(LOOKS).map(name => ({ name }));
-  let tools = fallback;
-  if (DEMO) {
-    $("status").classList.add("demo"); $("statusText").textContent = "Demo mode";
-    $("modelChip").textContent = "No API calls";
-  } else {
-    try {
-      const data = await (await fetch("/api/tools")).json();
-      tools = data.tools; maxSteps = data.max_steps || 8;
-      $("status").classList.add("live"); $("statusText").textContent = "Agent online";
-      $("modelChip").textContent = data.model;
-    } catch {
-      $("statusText").textContent = "Agent offline: start web_app.py, or add ?demo to the address";
+    function finishCard(name, result, ms) {
+      const el = cards[name];
+      if (!el) return;
+      const failed = /^error/i.test(result.trim());
+      el.classList.remove("running");
+      if (failed) el.classList.add("failed");
+      el.querySelector(".card-title").textContent = `Used ${look(name).label}`;
+      // Preview: all lines joined, without markdown "#" marks, so a web page shows
+      // its text and not only its first line ("Contents of …:").
+      const flat = result.replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim();
+      el.querySelector(".res").textContent = flat.length > 180 ? flat.slice(0, 178) + "…" : flat;
+      el.querySelector(".card-status").innerHTML =
+        `${(ms / 1000).toFixed(2)} s<span class="tick ${failed ? "bad" : ""}"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="${failed ? "#ff7a8a" : "#4ade80"}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${failed ? '<path d="M6 6l12 12M18 6L6 18"/>' : '<path d="M5 12l5 5 9-10"/>'}</svg></span>`;
     }
-  }
-  $("toolsChip").textContent = `${tools.length} MCP tools`;
-  drawStack(tools);
-  showMetrics();
-})();
-</script>
+    function addAnswer(text, isError) {
+      thinkingLine(false);
+      const el = document.createElement("div");
+      el.className = isError ? "error" : "answer";
+      if (isError) el.textContent = text; else el.innerHTML = format(text);
+      turn.appendChild(el);
+      scrollDown();
+    }
+
+    // =====================================================================
+    // 5. Events from the agent become animations, one after another.
+    // =====================================================================
+    let playing = Promise.resolve();
+    const play = ev => (playing = playing.then(() => handle(ev)).catch(console.error));
+
+    async function handle(ev) {
+      if (ev.type === "ask") {
+        log("app", "question received");
+        await beam(geo.top, "g-ask", true);
+      }
+      else if (ev.type === "thinking") {
+        stack.classList.add("thinking");
+        thinkingLine(true);
+        run.steps = ev.step; showMetrics();
+        log("agent", `step ${ev.step}: thinking`);
+        await wait(250);
+      }
+      else if (ev.type === "usage") {
+        run.tokens += ev.tokens || 0; showMetrics();
+      }
+      else if (ev.type === "tool_start") {
+        stack.classList.remove("thinking");
+        thinkingLine(false);
+        run.calls += 1; showMetrics();
+        const args = Object.values(ev.args || {}).map(v => JSON.stringify(v)).join(", ");
+        const server = ev.server || owner[ev.name] || "my-tools";
+        log("agent", `call ${ev.name}(${args})`);
+        addCard(ev.name, ev.args, server);
+        tiles[ev.name]?.lit?.classList.add("on");
+        await beam(tiles[ev.name]?.beam, "g-down", true);
+      }
+      else if (ev.type === "tool_end") {
+        const result = String(ev.result || "");
+        const ms = ev.ms ?? 0;
+        finishCard(ev.name, result, ms);
+        $("mLatency").textContent = `${(ms / 1000).toFixed(2)} s`;
+        const failed = /^error/i.test(result.trim());
+        const server = ev.server || owner[ev.name] || "my-tools";
+        log("mcp", `${server}: ${ev.name} ${failed ? "failed" : "ok"}, ${(ms / 1000).toFixed(2)} s`);
+        await beam(tiles[ev.name]?.beam, "g-up", false);
+        tiles[ev.name]?.lit?.classList.remove("on");
+        thinkingLine(true);
+      }
+      else if (ev.type === "answer") {
+        stack.classList.remove("thinking");
+        await beam(geo.top, "g-answer", false);
+        addAnswer(ev.text, false);
+        log("app", "answer shown");
+      }
+      else if (ev.type === "error") {
+        stack.classList.remove("thinking");
+        Object.values(tiles).forEach(t => t.lit?.classList.remove("on"));
+        addAnswer(ev.text, true);
+        log("app", "stopped with an error");
+      }
+    }
+
+    // Read the live events web_app.py streams while the agent works.
+    async function stream(text) {
+      let res;
+      try {
+        res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+      } catch {
+        play({ type: "error", text: "Can't reach the agent. Check that web_app.py is still running in the terminal." });
+        return;
+      }
+      const started = {};        // measure tool time when events arrive, not after animations
+      const reader = res.body.getReader(), decoder = new TextDecoder();
+      let buffer = "";
+      for (; ;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let cut;
+        while ((cut = buffer.indexOf("\n\n")) >= 0) {
+          const chunk = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
+          if (!chunk.startsWith("data: ")) continue;
+          const ev = JSON.parse(chunk.slice(6));
+          if (ev.type === "tool_start") started[ev.name] = performance.now();
+          if (ev.type === "tool_end") ev.ms = performance.now() - (started[ev.name] ?? performance.now());
+          play(ev);
+        }
+      }
+    }
+
+    // Demo mode (?demo): a sample run with no server or API key.
+    async function demo() {
+      const evs = [
+        { type: "thinking", step: 1 }, { type: "usage", tokens: 412 },
+        { type: "tool_start", name: "fetch", server: "fetch", args: { url: "https://example.com" } },
+        { type: "tool_end", name: "fetch", server: "fetch", result: "Contents of https://example.com: Example Domain. This domain is for use in documentation examples.", ms: 840 },
+        { type: "thinking", step: 2 }, { type: "usage", tokens: 455 },
+        { type: "tool_start", name: "save_note", server: "my-tools", args: { text: "example.com is a domain for documentation examples" } },
+        { type: "tool_end", name: "save_note", server: "my-tools", result: "Saved: example.com is a domain for documentation examples", ms: 81 },
+        { type: "thinking", step: 3 }, { type: "usage", tokens: 417 },
+        { type: "answer", text: "**example.com** is a domain kept for documentation examples. I saved that to your notes.\n\nThe page came from the **fetch** server and the note went to **my-tools**: two MCP servers in one answer. This was demo mode, so no real tools ran." },
+      ];
+      for (const e of evs) { play(e); await wait(30); }
+    }
+
+    async function ask(text) {
+      text = text.trim();
+      if (!text || $("sendBtn").disabled) return;
+      $("question").value = "";
+      $("sendBtn").disabled = true;
+      addYou(text);
+      startTurn();
+      resetRun();
+      Object.keys(cards).forEach(k => delete cards[k]);
+      play({ type: "ask" });
+      try {
+        if (DEMO) await demo(); else await stream(text);
+        await playing;
+      } finally {
+        stack.classList.remove("thinking");
+        thinkingLine(false);
+        $("sendBtn").disabled = false;
+        $("question").focus();
+      }
+    }
+
+    $("composer").addEventListener("submit", e => { e.preventDefault(); ask($("question").value); });
+    document.querySelectorAll(".suggestion").forEach(b => b.addEventListener("click", () => ask(b.textContent)));
+    $("clearBtn").addEventListener("click", async () => {
+      if (!DEMO) await fetch("/api/clear", { method: "POST" }).catch(() => { });
+      messages.innerHTML = "";
+      const note = document.createElement("div");
+      note.className = "welcome";
+      note.textContent = "Memory cleared. The conversation is forgotten; your saved notes are still there.";
+      messages.appendChild(note);
+      resetRun();
+      $("mLatency").textContent = "—";
+      log("app", "memory cleared");
+    });
+
+    // =====================================================================
+    // 6. Start: ask the server which tools exist, then draw the stack.
+    // =====================================================================
+    (async () => {
+      // Without the server (demo or offline), show both servers as they would be.
+      let tools = Object.keys(LOOKS).map(name => ({ name, server: name === "fetch" ? "fetch" : "my-tools" }));
+      let servers = [
+        { name: "my-tools", kind: "yours", tools: tools.filter(t => t.server === "my-tools").map(t => t.name) },
+        { name: "fetch", kind: "ready-made", tools: ["fetch"] },
+      ];
+      if (DEMO) {
+        $("status").classList.add("demo"); $("statusText").textContent = "Demo mode";
+        $("modelChip").textContent = "No API calls";
+      } else {
+        try {
+          const data = await (await fetch("/api/tools")).json();
+          tools = data.tools; maxSteps = data.max_steps || 8;
+          servers = data.servers || [];
+          $("status").classList.add("live"); $("statusText").textContent = "Agent online";
+          $("modelChip").textContent = data.model;
+        } catch {
+          $("statusText").textContent = "Agent offline: start web_app.py, or add ?demo to the address";
+        }
+      }
+      for (const sv of servers) kindOf[sv.name] = sv.kind;
+      for (const t of tools) owner[t.name] = t.server;
+      $("toolsChip").textContent = servers.length > 1
+        ? `${plural(servers.length, "MCP server")}, ${plural(tools.length, "tool")}`
+        : `${plural(tools.length, "MCP tool")}`;
+      drawStack(tools, servers);
+      showMetrics();
+    })();
+  </script>
 </body>
+
 </html>

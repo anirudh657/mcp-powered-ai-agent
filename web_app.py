@@ -1,5 +1,8 @@
 """
 STEP 9: Animated web app.
+STEP 6b: The web app uses the ToolBox too, so it gets the tools of EVERY
+MCP server (our server.py + the ready-made fetch server), and tells the
+page which server each tool belongs to.
 
 The same agent as chat.py, but in the browser. While the agent works,
 this server STREAMS live events to the page:
@@ -11,31 +14,32 @@ this server STREAMS live events to the page:
 
 The page (static/index.html) turns those events into animations.
 
-Run:   python web_app.py      then open  http://127.0.0.1:8000
+Run:   python -m uvicorn web_app:app --host 127.0.0.1 --port 8080
+       then open  http://127.0.0.1:8080
 """
 
 import asyncio
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, StreamingResponse
 from google.genai import types
-from mcp import Client
 from pydantic import BaseModel
 
 # Reuse the agent we already built in Step 4.
 from chat import (
     FOLDER,
+    LOG_FILE,
     MAX_STEPS,
     MODEL,
     SYSTEM_PROMPT,
-    get_tools,
+    connect_all,
+    count,
     make_gemini_client,
     run_agent,
-    server,
 )
 
 PAGE = FOLDER / "static" / "index.html"
@@ -47,26 +51,39 @@ state = {}
 
 @asynccontextmanager
 async def lifespan(app):
-    """Runs once when the web server starts: connect to the MCP server
-    and keep that connection open until the web server stops."""
-    async with Client(server) as mcp_client:
-        tools = await get_tools(mcp_client)
+    """Runs once when the web server starts: connect to every MCP server
+    and keep those connections open until the web server stops."""
+    async with AsyncExitStack() as stack:
+        toolbox = await connect_all(stack)
         api_key = os.getenv("GEMINI_API_KEY")
         state.update(
-            mcp=mcp_client,
+            toolbox=toolbox,
             llm=make_gemini_client(api_key) if api_key else None,
             config=types.GenerateContentConfig(
-                tools=[tools], system_instruction=SYSTEM_PROMPT
+                # Gemini does not accept an empty tool list, so send none
+                # if no server could start.
+                tools=[toolbox.gemini_tools()] if toolbox.declarations else None,
+                system_instruction=SYSTEM_PROMPT,
             ),
             tool_list=[
-                {"name": tool.name, "description": tool.description}
-                for tool in tools.function_declarations
+                {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "server": toolbox.owner[tool.name],
+                }
+                for tool in toolbox.declarations
             ],
+            servers=toolbox.summary(),
             messages=[],          # the chat memory, same as chat.py
             lock=asyncio.Lock(),  # one question at a time
         )
-        print(f"\n  Agent ready with {len(state['tool_list'])} tools.")
-        print("  Open http://127.0.0.1:8000 in your browser.\n")
+        print()
+        for server in state["servers"]:
+            print(f"  Connected to {server['name']}: {count(len(server['tools']), 'tool')}")
+        for problem in toolbox.problems:
+            print(f"  Warning: {problem}  (details in {LOG_FILE.name})")
+        print(f"  Agent ready with {count(len(state['tool_list']), 'tool')}.")
+        print("  Open http://127.0.0.1:8080 in your browser.\n")
         yield
 
 
@@ -84,8 +101,13 @@ async def home():
 
 @app.get("/api/tools")
 async def list_tools():
-    """The page asks for this once, to create one character per tool."""
-    return {"model": MODEL, "max_steps": MAX_STEPS, "tools": state["tool_list"]}
+    """The page asks for this once, to draw one tile per tool, grouped by server."""
+    return {
+        "model": MODEL,
+        "max_steps": MAX_STEPS,
+        "servers": state["servers"],
+        "tools": state["tool_list"],
+    }
 
 
 @app.post("/api/clear")
@@ -117,7 +139,7 @@ async def chat(question: Question):
                 )
                 try:
                     answer = await run_agent(
-                        state["llm"], state["mcp"], state["config"], messages, on_event
+                        state["llm"], state["toolbox"], state["config"], messages, on_event
                     )
                 except BaseException:
                     # Same safety as chat.py: forget a half-finished question.
@@ -145,4 +167,4 @@ async def chat(question: Question):
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=8080, log_level="warning")

@@ -1,6 +1,7 @@
 """
 STEP 4: Chat mode with memory.
 STEP 6a: Connect to SEVERAL MCP servers at once.
+STEP 6b: Tell the web page which server each tool comes from.
 
 Step 4: the `messages` list is created ONCE and keeps growing, so the agent
 remembers the whole conversation ("save THAT" works).
@@ -40,6 +41,7 @@ MAX_STEPS = 8
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
 If a task needs several steps, use the tools one after another until it is fully done.
 Use earlier messages in the conversation to understand words like "that" or "it".
+When the user gives a web link (URL), read it with the fetch tool.
 When everything is finished, give a short final answer.
 Write plain text. Do not use LaTeX or $ signs for maths: write symbols directly, like π, x², √2, ×, ≤."""
 
@@ -63,6 +65,9 @@ SERVERS = {
         args=["-m", "mcp_server_fetch", "--no-readability-js"],
     ),
 }
+
+# Servers we wrote ourselves. Every other server is a ready-made one.
+OUR_SERVERS = {"my-tools"}
 
 # Longest time one tool call may take before we give up on it (seconds).
 TOOL_TIMEOUT = 90
@@ -162,6 +167,17 @@ class ToolBox:
     def tools_of(self, name):
         return [tool for tool, server in self.owner.items() if server == name]
 
+    def summary(self):
+        """The connected servers, for the web page (Step 6b)."""
+        return [
+            {
+                "name": name,
+                "kind": "yours" if name in OUR_SERVERS else "ready-made",
+                "tools": self.tools_of(name),
+            }
+            for name in self.clients
+        ]
+
     def gemini_tools(self):
         return types.Tool(function_declarations=self.declarations)
 
@@ -191,6 +207,11 @@ def short_text(error):
     return str(error) or type(error).__name__
 
 
+def count(n, word):
+    """count(1, "tool") -> "1 tool",  count(9, "tool") -> "9 tools"."""
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
 async def connect_all(stack):
     """Open every server in SERVERS. The stack closes them all at the end."""
     toolbox = ToolBox()
@@ -211,12 +232,14 @@ async def run_agent(llm, toolbox, config, messages, on_event=None):
     ("thinking", "tool_start", "tool_end"). The web page uses it for animations.
     Without it, tool calls are printed to the terminal as before."""
 
+    # Which server owns each tool (a single MCP Client has no `owner`).
+    owners = getattr(toolbox, "owner", {})
+
     async def report(kind, **data):
         if on_event:
             await on_event(kind, data)
         elif kind == "tool_start":
-            owner = getattr(toolbox, "owner", {}).get(data["name"], "?")
-            print(f"  [tool] {data['name']} (from {owner}) {data['args']}")
+            print(f"  [tool] {data['name']} (from {data['server']}) {data['args']}")
 
     for step in range(1, MAX_STEPS + 1):
         await report("thinking", step=step)
@@ -238,7 +261,8 @@ async def run_agent(llm, toolbox, config, messages, on_event=None):
         results = []
         for call in response.function_calls:
             args = dict(call.args or {})
-            await report("tool_start", name=call.name, args=args)
+            server_name = owners.get(call.name, "my-tools")
+            await report("tool_start", name=call.name, args=args, server=server_name)
             result = await toolbox.call_tool(call.name, args)
             # A result can have several parts: join all the text parts.
             text = "\n".join(
@@ -246,7 +270,7 @@ async def run_agent(llm, toolbox, config, messages, on_event=None):
             )
             if result.is_error:
                 text = f"ERROR: {text}"
-            await report("tool_end", name=call.name, result=text)
+            await report("tool_end", name=call.name, result=text, server=server_name)
 
             part = types.Part.from_function_response(
                 name=call.name, response={"result": text}
@@ -283,7 +307,7 @@ async def main():
         # Show what we connected to: this is the "many servers" idea.
         for name in toolbox.clients:
             tools = toolbox.tools_of(name)
-            print(f"Connected to {name}: {len(tools)} tools ({', '.join(tools)})")
+            print(f"Connected to {name}: {count(len(tools), 'tool')} ({', '.join(tools)})")
         for problem in toolbox.problems:
             print(f"Warning: {problem}  (details in {LOG_FILE.name})")
         if "fetch" not in toolbox.clients:
