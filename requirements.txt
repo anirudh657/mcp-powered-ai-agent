@@ -4,3 +4,6 @@ google-genai>=3.12,<4
 python-dotenv
 tzdata
 pypdf
+fastapi
+uvicorn
+mcp-server-fetch>=2026.12.25
