@@ -2,6 +2,13 @@
 STEP 4: Chat mode with memory.
 STEP 6a: Connect to SEVERAL MCP servers at once.
 STEP 6b: Tell the web page which server each tool comes from.
+STEP 7: Human in the loop. Tools that CHANGE something wait for your OK.
+
+Step 7: each MCP tool can say "I only read" (read_only_hint=True).
+Read-only tools run straight away. Any other tool (like save_note)
+first asks you: in the terminal you type y or n, on the web page you
+click Approve or Deny. If you say no, the tool does not run and Gemini
+is told that you said no.
 
 Step 4: the `messages` list is created ONCE and keeps growing, so the agent
 remembers the whole conversation ("save THAT" works).
@@ -42,6 +49,8 @@ SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
 If a task needs several steps, use the tools one after another until it is fully done.
 Use earlier messages in the conversation to understand words like "that" or "it".
 When the user gives a web link (URL), read it with the fetch tool.
+Never use fetch on search engines like Google or Bing: they block automated readers.
+If a tool fails, tell the user which tool failed and why. Do not guess an answer.
 When everything is finished, give a short final answer.
 Write plain text. Do not use LaTeX or $ signs for maths: write symbols directly, like π, x², √2, ×, ≤."""
 
@@ -143,6 +152,7 @@ class ToolBox:
         self.owner = {}         # tool name   -> server name
         self.declarations = []  # every tool, in Gemini's format
         self.problems = []      # servers that could not start
+        self.needs_ok = set()   # STEP 7: tools that must ask you first
 
     async def connect(self, stack, name, params, log):
         """Open one server. If it fails, the agent still runs with the others."""
@@ -163,6 +173,14 @@ class ToolBox:
                 continue
             self.owner[tool.name] = name
             self.declarations.append(to_gemini(tool))
+            # STEP 7: a tool that is not marked read-only might change
+            # something, so it needs your OK. No label = ask (the safe choice).
+            labels = tool.annotations
+            if not (labels and labels.read_only_hint):
+                self.needs_ok.add(tool.name)
+
+    def needs_approval(self, tool_name):
+        return tool_name in self.needs_ok
 
     def tools_of(self, name):
         return [tool for tool, server in self.owner.items() if server == name]
@@ -221,12 +239,19 @@ async def connect_all(stack):
     return toolbox
 
 
-async def run_agent(llm, toolbox, config, messages, on_event=None):
+# What Gemini is told when you say no (STEP 7).
+DENIED = "DENIED: the user did not allow this action, so it was not done. Do not try it again; tell the user."
+
+
+async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None):
     """The agent loop from Step 3. `messages` comes from outside, so everything
     added here is still there for the next question.
 
     toolbox: anything with call_tool(name, args): a ToolBox (many servers,
     Step 6a) or a single MCP Client (one server, Steps 4 and 9).
+
+    approve (Step 7): an optional async function (name, args, server) -> True/False.
+    It is asked before every tool that needs approval. Without it, tools just run.
 
     on_event (Step 9): an optional function that is told what the agent is doing
     ("thinking", "tool_start", "tool_end"). The web page uses it for animations.
@@ -240,6 +265,8 @@ async def run_agent(llm, toolbox, config, messages, on_event=None):
             await on_event(kind, data)
         elif kind == "tool_start":
             print(f"  [tool] {data['name']} (from {data['server']}) {data['args']}")
+        elif kind == "tool_end" and data.get("denied"):
+            print(f"  [tool] {data['name']} skipped: not approved")
 
     for step in range(1, MAX_STEPS + 1):
         await report("thinking", step=step)
@@ -262,6 +289,21 @@ async def run_agent(llm, toolbox, config, messages, on_event=None):
         for call in response.function_calls:
             args = dict(call.args or {})
             server_name = owners.get(call.name, "my-tools")
+
+            # STEP 7: HUMAN IN THE LOOP. Stop and ask before a tool that changes something.
+            needs_ok = getattr(toolbox, "needs_approval", lambda name: False)
+            if approve and needs_ok(call.name):
+                allowed = await approve(call.name, args, server_name)
+                if not allowed:
+                    await report("tool_end", name=call.name, result=DENIED,
+                                 server=server_name, denied=True)
+                    part = types.Part.from_function_response(
+                        name=call.name, response={"result": DENIED}
+                    )
+                    part.function_response.id = call.id
+                    results.append(part)
+                    continue  # the tool never runs
+
             await report("tool_start", name=call.name, args=args, server=server_name)
             result = await toolbox.call_tool(call.name, args)
             # A result can have several parts: join all the text parts.
@@ -281,6 +323,16 @@ async def run_agent(llm, toolbox, config, messages, on_event=None):
         messages.append(types.Content(role="user", parts=results))
 
     return f"Stopped after {MAX_STEPS} steps without finishing the task."
+
+
+async def ask_in_terminal(name, args, server):
+    """STEP 7: the terminal version of the Approve / Deny buttons."""
+    print(f"  [approval] {name} (from {server}) wants to run with {args}")
+    try:
+        answer = await asyncio.to_thread(input, "  Allow it? (y/n): ")
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return answer.strip().lower() in ("y", "yes")
 
 
 def short_error(group):
@@ -308,6 +360,8 @@ async def main():
         for name in toolbox.clients:
             tools = toolbox.tools_of(name)
             print(f"Connected to {name}: {count(len(tools), 'tool')} ({', '.join(tools)})")
+        if toolbox.needs_ok:
+            print(f"Asks you first (changes something): {', '.join(sorted(toolbox.needs_ok))}")
         for problem in toolbox.problems:
             print(f"Warning: {problem}  (details in {LOG_FILE.name})")
         if "fetch" not in toolbox.clients:
@@ -349,7 +403,9 @@ async def main():
             )
 
             try:
-                answer = await run_agent(llm, toolbox, config, messages)
+                answer = await run_agent(
+                    llm, toolbox, config, messages, approve=ask_in_terminal
+                )
                 print(f"AI: {answer}")
             except* errors.APIError as group:
                 error = short_error(group)

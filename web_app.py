@@ -3,6 +3,9 @@ STEP 9: Animated web app.
 STEP 6b: The web app uses the ToolBox too, so it gets the tools of EVERY
 MCP server (our server.py + the ready-made fetch server), and tells the
 page which server each tool belongs to.
+STEP 7: Before a tool that changes something, the agent PAUSES and the
+page shows Approve / Deny. Your click is sent to /api/approve, and the
+agent continues (or skips the tool if you said no).
 
 The same agent as chat.py, but in the browser. While the agent works,
 this server STREAMS live events to the page:
@@ -21,6 +24,7 @@ Run:   python -m uvicorn web_app:app --host 127.0.0.1 --port 8080
 import asyncio
 import json
 import os
+import uuid
 from contextlib import AsyncExitStack, asynccontextmanager
 
 import uvicorn
@@ -43,6 +47,10 @@ from chat import (
 )
 
 PAGE = FOLDER / "static" / "index.html"
+
+# How long the agent waits for your Approve / Deny click (seconds).
+# No answer in time counts as "no", so nothing changes by accident.
+APPROVAL_TIMEOUT = 120
 
 # Everything the app needs while it runs. This is a single-user app
 # for your own computer, so one shared memory is fine.
@@ -70,10 +78,12 @@ async def lifespan(app):
                     "name": tool.name,
                     "description": tool.description,
                     "server": toolbox.owner[tool.name],
+                    "needs_approval": toolbox.needs_approval(tool.name),
                 }
                 for tool in toolbox.declarations
             ],
             servers=toolbox.summary(),
+            pending={},           # STEP 7: approval id -> waiting future
             messages=[],          # the chat memory, same as chat.py
             lock=asyncio.Lock(),  # one question at a time
         )
@@ -92,6 +102,11 @@ app = FastAPI(lifespan=lifespan)
 
 class Question(BaseModel):
     text: str
+
+
+class Decision(BaseModel):
+    id: str
+    allow: bool
 
 
 @app.get("/")
@@ -117,6 +132,16 @@ async def clear_memory():
     return {"ok": True}
 
 
+@app.post("/api/approve")
+async def approve_tool(decision: Decision):
+    """STEP 7: the page sends your Approve / Deny click here."""
+    waiting = state["pending"].get(decision.id)
+    if waiting is None or waiting.done():
+        return {"ok": False}  # already answered, timed out, or unknown
+    waiting.set_result(decision.allow)
+    return {"ok": True}
+
+
 @app.post("/api/chat")
 async def chat(question: Question):
     """Run the agent and stream each event to the page as it happens."""
@@ -124,6 +149,24 @@ async def chat(question: Question):
 
     async def on_event(kind, data):
         await events.put({"type": kind, **data})
+
+    my_requests = []  # approvals asked during THIS question
+
+    async def approve(name, args, server):
+        """STEP 7: pause the agent until you click Approve or Deny."""
+        request_id = uuid.uuid4().hex
+        decision = asyncio.get_running_loop().create_future()
+        state["pending"][request_id] = decision
+        my_requests.append(request_id)
+        await events.put(
+            {"type": "approval", "id": request_id, "name": name, "args": args, "server": server}
+        )
+        try:
+            return await asyncio.wait_for(decision, APPROVAL_TIMEOUT)
+        except TimeoutError:
+            return False  # no answer counts as no
+        finally:
+            state["pending"].pop(request_id, None)
 
     async def work():
         try:
@@ -139,7 +182,8 @@ async def chat(question: Question):
                 )
                 try:
                     answer = await run_agent(
-                        state["llm"], state["toolbox"], state["config"], messages, on_event
+                        state["llm"], state["toolbox"], state["config"], messages,
+                        on_event, approve,
                     )
                 except BaseException:
                     # Same safety as chat.py: forget a half-finished question.
@@ -159,9 +203,17 @@ async def chat(question: Question):
 
     async def stream():
         # "Server-Sent Events": each event is one line starting with "data:".
-        while (event := await events.get()) is not None:
-            yield f"data: {json.dumps(event)}\n\n"
-        await task
+        try:
+            while (event := await events.get()) is not None:
+                yield f"data: {json.dumps(event)}\n\n"
+            await task
+        finally:
+            # If the page was closed or reloaded while a tool waited for
+            # approval, answer "no" so the agent does not wait for nothing.
+            for request_id in my_requests:
+                waiting = state["pending"].get(request_id)
+                if waiting and not waiting.done():
+                    waiting.set_result(False)
 
     return StreamingResponse(stream(), media_type="text/event-stream")
 

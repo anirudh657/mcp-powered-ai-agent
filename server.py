@@ -8,12 +8,15 @@ There is no AI in this file. It only says: "here are the tools I have".
 import ast
 import math
 import operator
+import time
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from pypdf import PdfReader
 
 mcp = MCPServer("my-tools")
@@ -21,38 +24,76 @@ mcp = MCPServer("my-tools")
 NOTES_FILE = Path(__file__).parent / "notes.txt"
 
 
+# STEP 7: every tool says whether it only READS or CHANGES something.
+# These are standard MCP "annotations" that any MCP client can read.
+# Our agent runs read-only tools straight away, and asks you first
+# before any tool that changes something (or that has no label).
+READ_ONLY = ToolAnnotations(read_only_hint=True)
+CHANGES = ToolAnnotations(read_only_hint=False, destructive_hint=False)
+
+
+# Internet services sometimes answer "busy, try again" (HTTP 429 or 5xx).
+# These answers are worth one or two more tries; others (like 404) are not.
+RETRY_STATUS = {429, 500, 502, 503, 504}
+
+
+def get_json(service, url, params=None, headers=None, tries=3):
+    """Ask an internet service for JSON. If it is busy or slow, wait a
+    moment and try again (up to 3 tries). If it still fails, raise a
+    ToolError: MCP then marks the result as an ERROR, so the agent and the
+    web page both know the tool failed (instead of thinking it worked)."""
+    for attempt in range(1, tries + 1):
+        try:
+            response = httpx.get(url, params=params, headers=headers, timeout=10)
+            if response.status_code in RETRY_STATUS and attempt < tries:
+                time.sleep(attempt)  # wait 1 s, then 2 s
+                continue
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as error:
+            code = error.response.status_code
+            if code in RETRY_STATUS:
+                problem = f"is busy right now (HTTP {code}). Try again in a minute."
+            else:
+                problem = f"refused the request (HTTP {code})."
+            raise ToolError(f"The {service} {problem}") from None
+        except httpx.HTTPError:
+            if attempt < tries:
+                time.sleep(attempt)
+                continue
+            raise ToolError(
+                f"Could not reach the {service}. Check the internet connection."
+            ) from None
+
+
 # @mcp.tool() turns a normal Python function into a tool.
 # The AI never sees the code inside. It only sees three things:
 #   1. the function name      -> get_weather
 #   2. the text in """ """    -> tells the AI WHEN to use this tool
 #   3. the inputs             -> city, which must be text (str)
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_weather(city: str) -> str:
     """Get the current weather of a city. Use this for any weather question."""
-    try:
-        # First find where the city is on the map.
-        places = httpx.get(
-            "https://geocoding-api.open-meteo.com/v1/search",
-            params={"name": city, "count": 1},
-            timeout=10,
-        ).raise_for_status().json().get("results")
-        if not places:
-            return f"Could not find a city called '{city}'."
-        place = places[0]
+    # First find where the city is on the map.
+    places = get_json(
+        "weather service",
+        "https://geocoding-api.open-meteo.com/v1/search",
+        params={"name": city, "count": 1},
+    ).get("results")
+    if not places:
+        return f"Could not find a city called '{city}'."
+    place = places[0]
 
-        # Then ask for the live weather at that location.
-        now = httpx.get(
-            "https://api.open-meteo.com/v1/forecast",
-            params={
-                "latitude": place["latitude"],
-                "longitude": place["longitude"],
-                "current": "temperature_2m,relative_humidity_2m,wind_speed_10m",
-            },
-            timeout=10,
-        ).raise_for_status().json()["current"]
-    except httpx.HTTPError as error:
-        # Return the problem as text, so the AI can explain it to the user.
-        return f"The weather service did not work: {error}"
+    # Then ask for the live weather at that location.
+    now = get_json(
+        "weather service",
+        "https://api.open-meteo.com/v1/forecast",
+        params={
+            "latitude": place["latitude"],
+            "longitude": place["longitude"],
+            "current": "temperature_2m,relative_humidity_2m,wind_speed_10m",
+        },
+    )["current"]
 
     return (
         f"{place['name']}, {place.get('country', '')}: "
@@ -62,7 +103,7 @@ def get_weather(city: str) -> str:
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=CHANGES)
 def save_note(text: str) -> str:
     """Save a note for the user. Use this when they ask to remember or save something."""
     with NOTES_FILE.open("a", encoding="utf-8") as file:
@@ -70,7 +111,7 @@ def save_note(text: str) -> str:
     return f"Saved: {text}"
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def read_notes() -> str:
     """Read all the notes the user has saved."""
     if not NOTES_FILE.exists():
@@ -136,7 +177,7 @@ def safe_calculate(node):
     raise ValueError("Only numbers, + - * / ** % and maths functions are allowed.")
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def calculate(expression: str) -> str:
     """Calculate a maths expression exactly. Use this for ANY arithmetic instead of
     doing it yourself. Example: '(2500 * 18 / 100) + sqrt(144)'.
@@ -159,7 +200,7 @@ def calculate(expression: str) -> str:
 # An LLM has no clock. It only knows the past data it learned from,
 # so without this tool it can only GUESS today's date.
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_current_time(timezone: str = "Asia/Kolkata") -> str:
     """Get today's date, the day of the week and the current time.
     Use this whenever the answer depends on today's date or the time now.
@@ -172,7 +213,7 @@ def get_current_time(timezone: str = "Asia/Kolkata") -> str:
     return now.strftime(f"%A, %d %B %Y, %I:%M %p ({timezone})")
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def days_between(start_date: str, end_date: str) -> str:
     """Count the days from start_date to end_date.
     Both dates must be in YYYY-MM-DD format, for example '2027-03-15'.
@@ -208,33 +249,30 @@ WIKI_HEADERS = {"User-Agent": "MCP-Powered-AI-Agent/1.0 (student project)"}
 MAX_SUMMARY = 1500  # characters; keeps the reply short for the AI
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def search_wikipedia(query: str) -> str:
     """Search Wikipedia and get a short summary of the best matching article.
     Use this for facts about people, places, history, science, companies and
     other topics, especially when you are not sure or the user wants a source.
     query: a short topic name, like 'Taj Mahal' or 'Model Context Protocol'."""
-    try:
-        data = httpx.get(
-            WIKI_API,
-            params={
-                "action": "query",
-                "format": "json",
-                "formatversion": 2,
-                "generator": "search",   # 1. search for the topic
-                "gsrsearch": query,
-                "gsrlimit": 3,           #    top 3 matches
-                "prop": "extracts",      # 2. and get each article's text
-                "exintro": 1,            #    only the opening section
-                "explaintext": 1,        #    as plain text, not HTML
-                "exlimit": 3,
-                "redirects": 1,
-            },
-            headers=WIKI_HEADERS,
-            timeout=10,
-        ).raise_for_status().json()
-    except httpx.HTTPError as error:
-        return f"Wikipedia did not work: {error}"
+    data = get_json(
+        "Wikipedia service",
+        WIKI_API,
+        params={
+            "action": "query",
+            "format": "json",
+            "formatversion": 2,
+            "generator": "search",   # 1. search for the topic
+            "gsrsearch": query,
+            "gsrlimit": 3,           #    top 3 matches
+            "prop": "extracts",      # 2. and get each article's text
+            "exintro": 1,            #    only the opening section
+            "explaintext": 1,        #    as plain text, not HTML
+            "exlimit": 3,
+            "redirects": 1,
+        },
+        headers=WIKI_HEADERS,
+    )
 
     pages = data.get("query", {}).get("pages", [])
     if isinstance(pages, dict):  # older reply format
@@ -283,7 +321,7 @@ def find_file(filename):
     return path
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def list_files() -> str:
     """List the files the user has put in their 'files' folder.
     Use this first when the user mentions a file, to find its exact name."""
@@ -297,7 +335,7 @@ def list_files() -> str:
     return "Files:\n" + "\n".join(lines)
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def read_file(filename: str, part: int = 1) -> str:
     """Read a text or PDF file from the user's 'files' folder.
     Works with .pdf, .txt, .md, .csv, .json, .py, .html and .log files.

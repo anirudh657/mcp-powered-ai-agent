@@ -247,6 +247,23 @@
       opacity: 1;
     }
 
+    .tile-lit.ask {
+      opacity: .6;
+      animation: askpulse 1.2s ease-in-out infinite;
+    }
+
+    @keyframes askpulse {
+
+      0%,
+      100% {
+        opacity: .2;
+      }
+
+      50% {
+        opacity: .75;
+      }
+    }
+
     .beam {
       opacity: 0;
       fill: none;
@@ -671,6 +688,72 @@
 
     .tool-card.failed .res {
       color: #ffc2ca;
+    }
+
+    /* STEP 7: a tool waiting for your OK */
+    .tool-card.waiting .card-body {
+      border-color: rgba(251, 191, 36, 0.55);
+      box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.08), 0 8px 26px rgba(251, 191, 36, 0.12);
+    }
+
+    .ask-note {
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .ask-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .ask-row button {
+      flex: 1;
+      border-radius: 9px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .ask-row .approve {
+      background: rgba(74, 222, 128, 0.14);
+      border: 1px solid rgba(74, 222, 128, 0.55);
+      color: #86efac;
+    }
+
+    .ask-row .approve:hover:not(:disabled) {
+      background: rgba(74, 222, 128, 0.24);
+    }
+
+    .ask-row .deny {
+      background: transparent;
+      border: 1px solid var(--line);
+      color: var(--muted);
+    }
+
+    .ask-row .deny:hover:not(:disabled) {
+      color: #ffc2ca;
+      border-color: rgba(255, 122, 138, 0.5);
+    }
+
+    .ask-row button:disabled {
+      opacity: .45;
+      cursor: default;
+    }
+
+    .badge {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--mcp);
+      background: rgba(251, 191, 36, 0.12);
+      border-radius: 999px;
+      padding: 3px 9px;
+      white-space: nowrap;
+    }
+
+    .tool-card.denied .res {
+      color: var(--muted);
     }
 
     .welcome {
@@ -1190,6 +1273,64 @@
       el.querySelector(".card-status").innerHTML =
         `${(ms / 1000).toFixed(2)} s<span class="tick ${failed ? "bad" : ""}"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="${failed ? "#ff7a8a" : "#4ade80"}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${failed ? '<path d="M6 6l12 12M18 6L6 18"/>' : '<path d="M5 12l5 5 9-10"/>'}</svg></span>`;
     }
+    // STEP 7: a card that waits for your Approve / Deny click.
+    let demoDecision = null;  // demo mode answers locally instead of asking the server
+    function askCard(ev) {
+      addCard(ev.name, ev.args, ev.server);
+      const el = cards[ev.name];
+      el.classList.replace("running", "waiting");
+      el.querySelector(".card-title").textContent = `Allow ${look(ev.name).label}?`;
+      el.querySelector(".card-status").innerHTML = `<span class="badge">Needs your OK</span>`;
+      el.querySelector(".res").textContent = "Not run yet";
+      const note = document.createElement("div");
+      note.className = "ask-note";
+      note.textContent = "This tool changes something (it is not marked read-only), so the agent is waiting for you.";
+      const row = document.createElement("div");
+      row.className = "ask-row";
+      row.innerHTML = `<button type="button" class="approve">Approve</button><button type="button" class="deny">Deny</button>`;
+      el.querySelector(".card-body").append(note, row);
+      scrollDown();
+
+      const decide = async allow => {
+        row.querySelectorAll("button").forEach(b => { b.disabled = true; });
+        el.querySelector(".card-status").innerHTML = `<span class="badge">${allow ? "Approved" : "Denied"}</span>`;
+        log("app", `you ${allow ? "approved" : "denied"} ${ev.name}`);
+        if (DEMO) { demoDecision?.(allow); return; }
+        try {
+          const res = await fetch("/api/approve", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: ev.id, allow }),
+          });
+          if (!(await res.json()).ok) note.textContent = "Too late: the agent had already stopped waiting.";
+        } catch {
+          note.textContent = "Can't reach the agent. Check that web_app.py is still running.";
+        }
+      };
+      row.querySelector(".approve").addEventListener("click", () => decide(true));
+      row.querySelector(".deny").addEventListener("click", () => decide(false));
+    }
+    // After Approve: the same card turns into a normal running card.
+    function resumeCard(name) {
+      const el = cards[name];
+      el.classList.replace("waiting", "running");
+      el.querySelectorAll(".ask-note, .ask-row").forEach(n => n.remove());
+      el.querySelector(".card-title").innerHTML = `<span class="shimmer"></span>`;
+      el.querySelector(".shimmer").textContent = `Using ${look(name).label}`;
+      el.querySelector(".card-status").innerHTML = `<span class="spinner"></span>`;
+      el.querySelector(".res").textContent = "Working…";
+    }
+    // After Deny (or no answer in time): the tool never ran.
+    function skipCard(name) {
+      const el = cards[name];
+      if (!el) return;
+      el.classList.remove("waiting", "running");
+      el.classList.add("denied");
+      el.querySelectorAll(".ask-note, .ask-row").forEach(n => n.remove());
+      el.querySelector(".card-title").textContent = `Skipped ${look(name).label}`;
+      el.querySelector(".res").textContent = "Not approved, so nothing was changed.";
+      el.querySelector(".card-status").innerHTML = `Denied<span class="tick bad"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#ff7a8a" stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span>`;
+    }
+
     function addAnswer(text, isError) {
       thinkingLine(false);
       const el = document.createElement("div");
@@ -1220,6 +1361,14 @@
       else if (ev.type === "usage") {
         run.tokens += ev.tokens || 0; showMetrics();
       }
+      else if (ev.type === "approval") {
+        // STEP 7: the agent paused; this tool waits for your click.
+        stack.classList.remove("thinking");
+        thinkingLine(false);
+        log("agent", `${ev.name} needs your approval`);
+        askCard(ev);
+        tiles[ev.name]?.lit?.classList.add("ask");
+      }
       else if (ev.type === "tool_start") {
         stack.classList.remove("thinking");
         thinkingLine(false);
@@ -1227,9 +1376,17 @@
         const args = Object.values(ev.args || {}).map(v => JSON.stringify(v)).join(", ");
         const server = ev.server || owner[ev.name] || "my-tools";
         log("agent", `call ${ev.name}(${args})`);
-        addCard(ev.name, ev.args, server);
+        if (cards[ev.name]?.classList.contains("waiting")) resumeCard(ev.name);
+        else addCard(ev.name, ev.args, server);
+        tiles[ev.name]?.lit?.classList.remove("ask");
         tiles[ev.name]?.lit?.classList.add("on");
         await beam(tiles[ev.name]?.beam, "g-down", true);
+      }
+      else if (ev.type === "tool_end" && ev.denied) {
+        skipCard(ev.name);
+        tiles[ev.name]?.lit?.classList.remove("ask");
+        log("app", `${ev.name} skipped: not approved`);
+        thinkingLine(true);
       }
       else if (ev.type === "tool_end") {
         const result = String(ev.result || "");
@@ -1251,7 +1408,7 @@
       }
       else if (ev.type === "error") {
         stack.classList.remove("thinking");
-        Object.values(tiles).forEach(t => t.lit?.classList.remove("on"));
+        Object.values(tiles).forEach(t => t.lit?.classList.remove("on", "ask"));
         addAnswer(ev.text, true);
         log("app", "stopped with an error");
       }
@@ -1287,17 +1444,31 @@
 
     // Demo mode (?demo): a sample run with no server or API key.
     async function demo() {
-      const evs = [
+      const send = async evs => { for (const e of evs) { play(e); await wait(30); } };
+      await send([
         { type: "thinking", step: 1 }, { type: "usage", tokens: 412 },
         { type: "tool_start", name: "fetch", server: "fetch", args: { url: "https://example.com" } },
         { type: "tool_end", name: "fetch", server: "fetch", result: "Contents of https://example.com: Example Domain. This domain is for use in documentation examples.", ms: 840 },
         { type: "thinking", step: 2 }, { type: "usage", tokens: 455 },
-        { type: "tool_start", name: "save_note", server: "my-tools", args: { text: "example.com is a domain for documentation examples" } },
-        { type: "tool_end", name: "save_note", server: "my-tools", result: "Saved: example.com is a domain for documentation examples", ms: 81 },
-        { type: "thinking", step: 3 }, { type: "usage", tokens: 417 },
-        { type: "answer", text: "**example.com** is a domain kept for documentation examples. I saved that to your notes.\n\nThe page came from the **fetch** server and the note went to **my-tools**: two MCP servers in one answer. This was demo mode, so no real tools ran." },
-      ];
-      for (const e of evs) { play(e); await wait(30); }
+        // STEP 7: save_note changes something, so the demo waits for your click too.
+        { type: "approval", id: "demo", name: "save_note", server: "my-tools", args: { text: "example.com is a domain for documentation examples" } },
+      ]);
+      const allow = await new Promise(resolve => { demoDecision = resolve; });
+      demoDecision = null;
+      if (allow) {
+        await send([
+          { type: "tool_start", name: "save_note", server: "my-tools", args: { text: "example.com is a domain for documentation examples" } },
+          { type: "tool_end", name: "save_note", server: "my-tools", result: "Saved: example.com is a domain for documentation examples", ms: 81 },
+          { type: "thinking", step: 3 }, { type: "usage", tokens: 417 },
+          { type: "answer", text: "**example.com** is a domain kept for documentation examples. I saved that to your notes.\n\nThe page came from the **fetch** server and the note went to **my-tools**, after you approved it. This was demo mode, so no real tools ran." },
+        ]);
+      } else {
+        await send([
+          { type: "tool_end", name: "save_note", server: "my-tools", result: "DENIED", denied: true },
+          { type: "thinking", step: 3 }, { type: "usage", tokens: 390 },
+          { type: "answer", text: "**example.com** is a domain kept for documentation examples. You chose not to save it, so your notes are unchanged.\n\nThis was demo mode, so no real tools ran." },
+        ]);
+      }
     }
 
     async function ask(text) {
