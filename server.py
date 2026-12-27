@@ -54,6 +54,8 @@ def get_json(service, url, params=None, headers=None, tries=3):
             code = error.response.status_code
             if code in RETRY_STATUS:
                 problem = f"is busy right now (HTTP {code}). Try again in a minute."
+            elif code == 403:
+                problem = "refused the request (HTTP 403: blocked, often a missing or wrong User-Agent)."
             else:
                 problem = f"refused the request (HTTP {code})."
             raise ToolError(f"The {service} {problem}") from None
@@ -245,7 +247,16 @@ def days_between(start_date: str, end_date: str) -> str:
 
 WIKI_API = "https://en.wikipedia.org/w/api.php"
 # Wikipedia asks every program to say who it is.
-WIKI_HEADERS = {"User-Agent": "MCP-Powered-AI-Agent/1.0 (student project)"}
+# Wikipedia's rules: every program must say who it is AND how to contact
+# its owner (a website or email). Without contact details, Wikipedia
+# answers 403 "Forbidden". Format: name/version (contact) library/version
+WIKI_HEADERS = {
+    "User-Agent": (
+        "MCP-Powered-AI-Agent/1.0 "
+        "(https://github.com/anirudh657/mcp-powered-ai-agent; student project) "
+        f"httpx/{httpx.__version__}"
+    )
+}
 MAX_SUMMARY = 1500  # characters; keeps the reply short for the AI
 
 
