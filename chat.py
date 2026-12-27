@@ -42,7 +42,7 @@ from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult, TextContent
 
 FOLDER = Path(__file__).parent
-MODEL = "gemini-3.1-flash-lite"
+MODEL = " gemini-3.5-flash"
 MAX_STEPS = 8
 
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
