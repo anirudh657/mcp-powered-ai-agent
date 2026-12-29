@@ -31,6 +31,7 @@ Commands:  exit  -> quit      clear  -> forget the conversation
 import asyncio
 import os
 import sys
+import time
 from contextlib import AsyncExitStack
 from pathlib import Path
 
@@ -349,6 +350,8 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
             await on_event(kind, data)
         elif kind == "tool_start":
             print(f"  [tool] {data['name']} (from {data['server']}) {data['args']}")
+        elif kind == "timing" or (kind == "tool_end" and "seconds" in data):
+            print(timing_line(kind, data))
         elif kind == "model" and data["fallback"]:
             print(f"  [model] {MODELS[0]} not available, using {data['name']}")
         elif kind == "tool_end" and data.get("denied"):
@@ -358,7 +361,9 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
     model_index = 0  # once a question switches model, it stays switched
     for step in range(1, MAX_STEPS + 1):
         await report("thinking", step=step)
+        started = time.perf_counter()
         response, used = await ask_gemini(llm, messages, config, model_index)
+        gemini_seconds = time.perf_counter() - started  # TIMING: includes retries
         if step == 1 or used != model_index:
             await report("model", name=MODELS[used], fallback=used > 0)
         model_index = used
@@ -366,6 +371,11 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
         usage = response.usage_metadata
         if usage and usage.total_token_count:
             await report("usage", tokens=usage.total_token_count)
+        # TIMING: how long Gemini took for this step, so you can see the lag.
+        await report(
+            "timing", step=step, model=MODELS[used], seconds=round(gemini_seconds, 2),
+            tokens=usage.total_token_count if usage else 0,
+        )
 
         if not response.function_calls:
             # Save the AI's answer too, so it remembers what it said.
@@ -394,14 +404,17 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
                     continue  # the tool never runs
 
             await report("tool_start", name=call.name, args=args, server=server_name)
+            started = time.perf_counter()
             result = await toolbox.call_tool(call.name, args)
+            tool_seconds = round(time.perf_counter() - started, 2)  # TIMING
             # A result can have several parts: join all the text parts.
             text = "\n".join(
                 part.text for part in result.content if getattr(part, "text", None)
             )
             if result.is_error:
                 text = f"ERROR: {text}"
-            await report("tool_end", name=call.name, result=text, server=server_name)
+            await report("tool_end", name=call.name, result=text, server=server_name,
+                         seconds=tool_seconds)
 
             part = types.Part.from_function_response(
                 name=call.name, response={"result": text}
@@ -412,6 +425,14 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
         messages.append(types.Content(role="user", parts=results))
 
     return f"Stopped after {MAX_STEPS} steps without finishing the task."
+
+
+def timing_line(kind, data):
+    """TIMING: one line that says what took how long."""
+    if kind == "timing":
+        return (f"  [time] step {data['step']}: {data['model']} answered in "
+                f"{data['seconds']:.2f} s ({data['tokens']:,} tokens)")
+    return f"  [time] tool {data['name']} took {data['seconds']:.2f} s"
 
 
 async def ask_in_terminal(name, args, server):

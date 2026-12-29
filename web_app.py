@@ -24,6 +24,7 @@ Run:   python -m uvicorn web_app:app --host 127.0.0.1 --port 8080
 import asyncio
 import json
 import os
+import time
 import uuid
 from contextlib import AsyncExitStack, asynccontextmanager
 
@@ -45,6 +46,7 @@ from chat import (
     count,
     make_gemini_client,
     run_agent,
+    timing_line,
 )
 
 PAGE = FOLDER / "static" / "index.html"
@@ -149,8 +151,13 @@ async def chat(question: Question):
     """Run the agent and stream each event to the page as it happens."""
     events = asyncio.Queue()
 
+    asked_at = time.perf_counter()  # TIMING: when the question arrived
+
     async def on_event(kind, data):
         await events.put({"type": kind, **data})
+        # TIMING: also print where the time goes in this terminal.
+        if kind == "timing" or (kind == "tool_end" and "seconds" in data):
+            print(timing_line(kind, data), flush=True)
 
     my_requests = []  # approvals asked during THIS question
 
@@ -192,6 +199,7 @@ async def chat(question: Question):
                     del messages[start:]
                     raise
             await events.put({"type": "answer", "text": answer})
+            print(f"  [time] whole question: {time.perf_counter() - asked_at:.2f} s\n", flush=True)
         except Exception as error:
             message = getattr(error, "message", None) or str(error)
             code = getattr(error, "code", None)
