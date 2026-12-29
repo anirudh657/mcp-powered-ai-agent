@@ -43,10 +43,12 @@ from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult, TextContent
 
 FOLDER = Path(__file__).parent
-# MODEL FALLBACK: the first model is the smartest. If Gemini says it is
+# MODEL FALLBACK: the first model is tried first. If Gemini says it is
 # missing (404), out of free quota (429) or busy (500/503/504), the agent
 # switches to the next model in the list for that question.
-MODELS = ["gemini-3.8-flash", "gemini-3.1-flash-lite"]
+# FAST: gemini-3.5-flash-lite barely "thinks" (minimal), so it answers quickly.
+# For harder questions, put "gemini-3.8-flash" first: smarter, but slower.
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 SWITCH_CODES = {404, 429, 500, 503, 504}
 
 # A space (or Enter) inside the quotes breaks the request with
@@ -58,9 +60,9 @@ for name in MODELS:
 MODEL = MODELS[0]  # the main model (shown on the web page)
 
 # SPEED: how long each model "thinks" before it answers. Less thinking =
-# faster answers. gemini-3.8-flash thinks at "medium" by default and "low"
-# is its fastest level. Models not listed here keep their own default.
-THINKING = {"gemini-3.8-flash": "low"}
+# faster answers. "minimal" is the fastest level (not every model has it);
+# gemini-3.8-flash can only go down to "low". Models not listed keep their default.
+THINKING = {"gemini-3.5-flash-lite": "minimal", "gemini-3.8-flash": "low"}
 
 # SPEED: Gemini re-reads the WHOLE conversation at every step. Long tool
 # results from earlier questions (a web page, a file) make every later step
