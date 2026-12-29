@@ -72,6 +72,14 @@ OLD_RESULT_LIMIT = 400
 # Models Gemini said do not exist (404). Skipped for the rest of the
 # session, so each question does not waste a request on them.
 MISSING_MODELS = set()
+
+# BUG FIX: a model that hit its free limit (429) or is busy (5xx) "rests":
+# it is skipped until this time, then tried again by itself.
+#   daily limit  -> rest 30 minutes (it will not come back sooner)
+#   other cases  -> rest 60 seconds (per-minute limits reset quickly)
+RESTING = {}  # model name -> time.monotonic() when it may be tried again
+REST_DAILY_LIMIT = 30 * 60
+REST_OTHER = 60
 MAX_STEPS = 8
 
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
@@ -118,13 +126,16 @@ LOG_FILE = FOLDER / "mcp_servers.log"
 
 def make_gemini_client(api_key):
     """Wait at most 60s for a reply. If Gemini is busy, try the same model
-    3 times (waiting 2 s, then 4 s) before switching to the next model."""
+    3 times (waiting 2 s, then 4 s) before switching to the next model.
+    429 "limit reached" is NOT retried: waiting a few seconds does not help
+    when the free limit is used up, so we switch model at once instead."""
     return genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(
             timeout=60_000,
             retry_options=types.HttpRetryOptions(
-                attempts=3, initial_delay=2, max_delay=8
+                attempts=3, initial_delay=2, max_delay=8,
+                http_status_codes=[408, 500, 502, 503, 504],  # no 429
             ),
         ),
     )
@@ -172,14 +183,18 @@ async def ask_gemini(llm, messages, config, first=0):
     """Ask the models in MODELS in order, starting at index `first`.
     Returns (response, index of the model that answered)."""
     for index in range(first, len(MODELS)):
+        model = MODELS[index]
         last = index == len(MODELS) - 1
-        if MODELS[index] in MISSING_MODELS and not last:
-            continue  # Gemini already told us this model does not exist
+        if not last and (model in MISSING_MODELS or RESTING.get(model, 0) > time.monotonic()):
+            continue  # missing, or resting after a limit: don't waste time on it
         try:
-            return await ask_one_model(llm, MODELS[index], messages, config), index
+            return await ask_one_model(llm, model, messages, config), index
         except errors.APIError as error:
             if error.code == 404:
-                MISSING_MODELS.add(MODELS[index])
+                MISSING_MODELS.add(model)
+            elif error.code in SWITCH_CODES:
+                daily = error.code == 429 and "day" in str(error).lower()
+                RESTING[model] = time.monotonic() + (REST_DAILY_LIMIT if daily else REST_OTHER)
             # Other errors (like a wrong API key, 400/403) would fail on every
             # model too, so stop. Also stop if this was the last model.
             if error.code not in SWITCH_CODES or index == len(MODELS) - 1:
@@ -447,12 +462,23 @@ async def ask_in_terminal(name, args, server):
     return answer.strip().lower() in ("y", "yes")
 
 
-def short_error(group):
-    """Find the real Gemini error inside an error group."""
-    error = group.exceptions[0]
+def friendly_error(error):
+    """BUG FIX: turn ANY failure into one clear sentence (used by the
+    terminal and the web page), instead of crashing with a long traceback."""
     while isinstance(error, BaseExceptionGroup):
         error = error.exceptions[0]
-    return error
+    if isinstance(error, errors.APIError):
+        return f"Gemini returned an error ({error.code}): {error.message}"
+    # The Gemini library uses its own copy of httpx (called httpx2), so we
+    # recognise network errors by their family name, which works for both.
+    family = {cls.__name__ for cls in type(error).__mro__}
+    if family & {"TimeoutException", "TimeoutError"}:
+        return "Gemini took too long to answer (over 60 s). Please ask again."
+    if family & {"TransportError", "OSError"}:
+        return "Could not reach Gemini. Check your internet connection, then ask again."
+    if isinstance(error, RuntimeError):
+        return str(error)  # our own clear messages, like "No API key found"
+    return f"Something went wrong: {short_text(error)}"
 
 
 async def main():
@@ -519,9 +545,10 @@ async def main():
                     llm, toolbox, config, messages, approve=ask_in_terminal
                 )
                 print(f"AI: {answer}")
-            except* errors.APIError as group:
-                error = short_error(group)
-                print(f"Gemini returned an error ({error.code}): {error.message}")
+            except Exception as error:
+                # BUG FIX: catch EVERY error (no internet, timeout, Gemini
+                # error), not only Gemini's, so the chat never crashes.
+                print(friendly_error(error))
                 print("This question was not saved. You can ask it again.")
                 # Remove this half-finished question from memory,
                 # so one failure doesn't break the rest of the chat.

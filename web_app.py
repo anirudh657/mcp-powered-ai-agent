@@ -44,6 +44,7 @@ from chat import (
     SYSTEM_PROMPT,
     connect_all,
     count,
+    friendly_error,
     make_gemini_client,
     run_agent,
     timing_line,
@@ -201,11 +202,8 @@ async def chat(question: Question):
             await events.put({"type": "answer", "text": answer})
             print(f"  [time] whole question: {time.perf_counter() - asked_at:.2f} s\n", flush=True)
         except Exception as error:
-            message = getattr(error, "message", None) or str(error)
-            code = getattr(error, "code", None)
-            if code:
-                message = f"Gemini error {code}: {message}"
-            await events.put({"type": "error", "text": message})
+            # The same clear sentence as the terminal (no internet, timeout, ...).
+            await events.put({"type": "error", "text": friendly_error(error)})
         finally:
             await events.put(None)  # tells the stream below to finish
 
