@@ -39,6 +39,7 @@ from chat import (
     LOG_FILE,
     MAX_STEPS,
     MODEL,
+    MODELS,
     SYSTEM_PROMPT,
     connect_all,
     count,
@@ -119,6 +120,7 @@ async def list_tools():
     """The page asks for this once, to draw one tile per tool, grouped by server."""
     return {
         "model": MODEL,
+        "models": MODELS,  # main model first, then the backups
         "max_steps": MAX_STEPS,
         "servers": state["servers"],
         "tools": state["tool_list"],

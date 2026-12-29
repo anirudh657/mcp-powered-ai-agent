@@ -742,6 +742,11 @@
       cursor: default;
     }
 
+    .chip.backup {
+      color: var(--mcp);
+      border-color: rgba(251, 191, 36, 0.45);
+    }
+
     .badge {
       font-size: 11.5px;
       font-weight: 500;
@@ -1360,6 +1365,14 @@
       }
       else if (ev.type === "usage") {
         run.tokens += ev.tokens || 0; showMetrics();
+      }
+      else if (ev.type === "model") {
+        // Which Gemini model answered. A backup model is shown in amber.
+        const chip = $("modelChip");
+        chip.textContent = ev.name;
+        chip.classList.toggle("backup", !!ev.fallback);
+        chip.title = ev.fallback ? "The main model was busy or not available, so a backup model answered." : "";
+        if (ev.fallback) log("agent", `main model not available, switched to ${ev.name}`);
       }
       else if (ev.type === "approval") {
         // STEP 7: the agent paused; this tool waits for your click.

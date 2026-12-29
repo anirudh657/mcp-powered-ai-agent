@@ -42,7 +42,19 @@ from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult, TextContent
 
 FOLDER = Path(__file__).parent
-MODEL = " gemini-3.5-flash"
+# MODEL FALLBACK: the first model is the smartest. If Gemini says it is
+# missing (404), out of free quota (429) or busy (500/503/504), the agent
+# switches to the next model in the list for that question.
+MODELS = ["gemini-3.8-flash", "gemini-3.1-flash-lite"]
+SWITCH_CODES = {404, 429, 500, 503, 504}
+
+# A space (or Enter) inside the quotes breaks the request with
+# "Invalid URL path parameter 'model'", so remove any around each name.
+MODELS = [name.strip() for name in MODELS]
+for name in MODELS:
+    if any(ch.isspace() for ch in name):
+        raise SystemExit(f"The model name {name!r} has a space in it. Use dashes, like gemini-3.8-flash.")
+MODEL = MODELS[0]  # the main model (shown on the web page)
 MAX_STEPS = 8
 
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
@@ -87,16 +99,33 @@ LOG_FILE = FOLDER / "mcp_servers.log"
 
 
 def make_gemini_client(api_key):
-    """Wait at most 60s for a reply, and retry if Gemini is busy."""
+    """Wait at most 60s for a reply. If Gemini is busy, try the same model
+    3 times (waiting 2 s, then 4 s) before switching to the next model."""
     return genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(
             timeout=60_000,
             retry_options=types.HttpRetryOptions(
-                attempts=6, initial_delay=2, max_delay=30
+                attempts=3, initial_delay=2, max_delay=8
             ),
         ),
     )
+
+
+async def ask_gemini(llm, messages, config, first=0):
+    """Ask the models in MODELS in order, starting at index `first`.
+    Returns (response, index of the model that answered)."""
+    for index in range(first, len(MODELS)):
+        try:
+            response = await llm.aio.models.generate_content(
+                model=MODELS[index], contents=messages, config=config
+            )
+            return response, index
+        except errors.APIError as error:
+            # Other errors (like a wrong API key, 400/403) would fail on every
+            # model too, so stop. Also stop if this was the last model.
+            if error.code not in SWITCH_CODES or index == len(MODELS) - 1:
+                raise
 
 
 # Schema words Gemini understands. Servers written by other people may use
@@ -265,14 +294,18 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
             await on_event(kind, data)
         elif kind == "tool_start":
             print(f"  [tool] {data['name']} (from {data['server']}) {data['args']}")
+        elif kind == "model" and data["fallback"]:
+            print(f"  [model] {MODELS[0]} not available, using {data['name']}")
         elif kind == "tool_end" and data.get("denied"):
             print(f"  [tool] {data['name']} skipped: not approved")
 
+    model_index = 0  # once a question switches model, it stays switched
     for step in range(1, MAX_STEPS + 1):
         await report("thinking", step=step)
-        response = await llm.aio.models.generate_content(
-            model=MODEL, contents=messages, config=config
-        )
+        response, used = await ask_gemini(llm, messages, config, model_index)
+        if step == 1 or used != model_index:
+            await report("model", name=MODELS[used], fallback=used > 0)
+        model_index = used
         # How many tokens Gemini used for this step (the web page shows the total).
         usage = response.usage_metadata
         if usage and usage.total_token_count:
