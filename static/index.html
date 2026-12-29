@@ -1145,7 +1145,7 @@
     }
 
     // A beam of light travels along a path. forward = in the path's direction.
-    async function beam(path, gradient, forward, duration = 850) {
+    async function beam(path, gradient, forward, duration = 480) {  // short, so the page never makes you wait
       if (!path) return;
       if (REDUCED) { await wait(150); return; }
       path.setAttribute("stroke", `url(#${gradient})`);
@@ -1361,7 +1361,7 @@
         thinkingLine(true);
         run.steps = ev.step; showMetrics();
         log("agent", `step ${ev.step}: thinking`);
-        await wait(250);
+        await wait(80);
       }
       else if (ev.type === "usage") {
         run.tokens += ev.tokens || 0; showMetrics();
@@ -1415,9 +1415,9 @@
       }
       else if (ev.type === "answer") {
         stack.classList.remove("thinking");
-        await beam(geo.top, "g-answer", false);
-        addAnswer(ev.text, false);
+        addAnswer(ev.text, false);          // show the answer at once...
         log("app", "answer shown");
+        await beam(geo.top, "g-answer", false);   // ...while its beam rises
       }
       else if (ev.type === "error") {
         stack.classList.remove("thinking");

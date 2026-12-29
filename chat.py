@@ -55,12 +55,27 @@ for name in MODELS:
     if any(ch.isspace() for ch in name):
         raise SystemExit(f"The model name {name!r} has a space in it. Use dashes, like gemini-3.8-flash.")
 MODEL = MODELS[0]  # the main model (shown on the web page)
+
+# SPEED: how long each model "thinks" before it answers. Less thinking =
+# faster answers. gemini-3.8-flash thinks at "medium" by default and "low"
+# is its fastest level. Models not listed here keep their own default.
+THINKING = {"gemini-3.8-flash": "low"}
+
+# SPEED: Gemini re-reads the WHOLE conversation at every step. Long tool
+# results from earlier questions (a web page, a file) make every later step
+# slower, so after a question is done we keep only the start of them.
+OLD_RESULT_LIMIT = 400
+
+# Models Gemini said do not exist (404). Skipped for the rest of the
+# session, so each question does not waste a request on them.
+MISSING_MODELS = set()
 MAX_STEPS = 8
 
 SYSTEM_PROMPT = """You are a helpful assistant that can use tools.
 If a task needs several steps, use the tools one after another until it is fully done.
 Use earlier messages in the conversation to understand words like "that" or "it".
 When the user gives a web link (URL), read it with the fetch tool.
+For general knowledge, use search_wikipedia (fast). Use fetch only for links.
 Never use fetch on search engines like Google or Bing: they block automated readers.
 If a tool fails, tell the user which tool failed and why. Do not guess an answer.
 When everything is finished, give a short final answer.
@@ -112,16 +127,56 @@ def make_gemini_client(api_key):
     )
 
 
+async def ask_one_model(llm, model, messages, config):
+    """One request to one model, with that model's thinking level."""
+    level = THINKING.get(model)
+    if level:
+        config = config.model_copy(update={
+            "thinking_config": types.ThinkingConfig(
+                thinking_level=getattr(types.ThinkingLevel, level.upper())
+            )
+        })
+    try:
+        return await llm.aio.models.generate_content(
+            model=model, contents=messages, config=config
+        )
+    except errors.APIError as error:
+        # If Google ever stops accepting this thinking level for this model,
+        # ask again with the model's own default instead of failing.
+        if level and error.code == 400 and "think" in str(error).lower():
+            THINKING.pop(model, None)  # remember: don't send it again
+            config = config.model_copy(update={"thinking_config": None})
+            return await llm.aio.models.generate_content(
+                model=model, contents=messages, config=config
+            )
+        raise
+
+
+def shrink_old_results(messages):
+    """SPEED: shorten long tool results from EARLIER questions.
+    Gemini still sees what each tool found, just not every word of it."""
+    for content in messages:
+        for part in content.parts or []:
+            answer = part.function_response
+            if not answer or not isinstance(answer.response, dict):
+                continue
+            text = answer.response.get("result")
+            if isinstance(text, str) and len(text) > OLD_RESULT_LIMIT:
+                answer.response["result"] = text[:OLD_RESULT_LIMIT] + " ...(shortened)"
+
+
 async def ask_gemini(llm, messages, config, first=0):
     """Ask the models in MODELS in order, starting at index `first`.
     Returns (response, index of the model that answered)."""
     for index in range(first, len(MODELS)):
+        last = index == len(MODELS) - 1
+        if MODELS[index] in MISSING_MODELS and not last:
+            continue  # Gemini already told us this model does not exist
         try:
-            response = await llm.aio.models.generate_content(
-                model=MODELS[index], contents=messages, config=config
-            )
-            return response, index
+            return await ask_one_model(llm, MODELS[index], messages, config), index
         except errors.APIError as error:
+            if error.code == 404:
+                MISSING_MODELS.add(MODELS[index])
             # Other errors (like a wrong API key, 400/403) would fail on every
             # model too, so stop. Also stop if this was the last model.
             if error.code not in SWITCH_CODES or index == len(MODELS) - 1:
@@ -299,6 +354,7 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
         elif kind == "tool_end" and data.get("denied"):
             print(f"  [tool] {data['name']} skipped: not approved")
 
+    shrink_old_results(messages)  # SPEED: lighter memory = faster steps
     model_index = 0  # once a question switches model, it stays switched
     for step in range(1, MAX_STEPS + 1):
         await report("thinking", step=step)
