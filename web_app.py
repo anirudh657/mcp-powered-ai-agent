@@ -162,14 +162,15 @@ async def chat(question: Question):
 
     my_requests = []  # approvals asked during THIS question
 
-    async def approve(name, args, server):
+    async def approve(name, args, server, reason=""):
         """STEP 7: pause the agent until you click Approve or Deny."""
         request_id = uuid.uuid4().hex
         decision = asyncio.get_running_loop().create_future()
         state["pending"][request_id] = decision
         my_requests.append(request_id)
         await events.put(
-            {"type": "approval", "id": request_id, "name": name, "args": args, "server": server}
+            {"type": "approval", "id": request_id, "name": name, "args": args,
+             "server": server, "reason": reason}
         )
         try:
             return await asyncio.wait_for(decision, APPROVAL_TIMEOUT)
