@@ -44,6 +44,7 @@ from chat import (
     SYSTEM_PROMPT,
     connect_all,
     count,
+    forget_old_questions,
     friendly_error,
     make_gemini_client,
     run_agent,
@@ -162,7 +163,7 @@ async def chat(question: Question):
 
     my_requests = []  # approvals asked during THIS question
 
-    async def approve(name, args, server, reason=""):
+    async def approve(name, args, server, reason="", call_id=None):
         """STEP 7: pause the agent until you click Approve or Deny."""
         request_id = uuid.uuid4().hex
         decision = asyncio.get_running_loop().create_future()
@@ -170,7 +171,7 @@ async def chat(question: Question):
         my_requests.append(request_id)
         await events.put(
             {"type": "approval", "id": request_id, "name": name, "args": args,
-             "server": server, "reason": reason}
+             "server": server, "reason": reason, "call": call_id}
         )
         try:
             return await asyncio.wait_for(decision, APPROVAL_TIMEOUT)
@@ -187,6 +188,7 @@ async def chat(question: Question):
                 )
             async with state["lock"]:
                 messages = state["messages"]
+                forget_old_questions(messages)  # SPEED: keep the memory short
                 start = len(messages)
                 messages.append(
                     types.Content(role="user", parts=[types.Part(text=question.text)])

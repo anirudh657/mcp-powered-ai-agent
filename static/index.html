@@ -1221,7 +1221,14 @@
     const scrollDown = () => { messages.scrollTop = messages.scrollHeight; };
 
     let turn = null;          // the assistant's reply area for the current question
-    const cards = {};         // tool name -> its card in the current turn
+    const cards = {};         // call id -> its card in the current turn
+    // Each tool CALL has its own id ("1.2" = step 1, second call), so two
+    // weather calls at the same time get two cards. Old events have no id.
+    const keyOf = ev => ev.call || ev.name;
+    // How many calls of each tool are running now: a tile stays lit until all finish.
+    const busy = {};
+    function tileOn(name) { busy[name] = (busy[name] || 0) + 1; tiles[name]?.lit?.classList.add("on"); }
+    function tileOff(name) { busy[name] = Math.max(0, (busy[name] || 1) - 1); if (!busy[name]) tiles[name]?.lit?.classList.remove("on"); }
 
     function addYou(text) {
       $("welcome")?.remove();
@@ -1244,7 +1251,7 @@
     };
     const formatArgs = args => Object.entries(args || {}).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", ") || "none";
 
-    function addCard(name, args, server) {
+    function addCard(key, name, args, server) {
       const { label, icon } = look(name);
       const el = document.createElement("div");
       el.className = "tool-card running";
@@ -1261,11 +1268,11 @@
       el.querySelector("code").textContent = formatArgs(args);
       el.querySelector(".srv").textContent = kindOf[server] ? `${server} (${kindOf[server]})` : server;
       turn.insertBefore(el, turn.querySelector(".thinking-line"));
-      cards[name] = el;
+      cards[key] = el;
       scrollDown();
     }
-    function finishCard(name, result, ms) {
-      const el = cards[name];
+    function finishCard(key, name, result, ms) {
+      const el = cards[key];
       if (!el) return;
       const failed = /^error/i.test(result.trim());
       el.classList.remove("running");
@@ -1281,8 +1288,8 @@
     // STEP 7: a card that waits for your Approve / Deny click.
     let demoDecision = null;  // demo mode answers locally instead of asking the server
     function askCard(ev) {
-      addCard(ev.name, ev.args, ev.server);
-      const el = cards[ev.name];
+      addCard(keyOf(ev), ev.name, ev.args, ev.server);
+      const el = cards[keyOf(ev)];
       el.classList.replace("running", "waiting");
       el.querySelector(".card-title").textContent = `Allow ${look(ev.name).label}?`;
       el.querySelector(".card-status").innerHTML = `<span class="badge">Needs your OK</span>`;
@@ -1316,8 +1323,8 @@
       row.querySelector(".deny").addEventListener("click", () => decide(false));
     }
     // After Approve: the same card turns into a normal running card.
-    function resumeCard(name) {
-      const el = cards[name];
+    function resumeCard(key, name) {
+      const el = cards[key];
       el.classList.replace("waiting", "running");
       el.querySelectorAll(".ask-note, .ask-row").forEach(n => n.remove());
       el.querySelector(".card-title").innerHTML = `<span class="shimmer"></span>`;
@@ -1326,8 +1333,8 @@
       el.querySelector(".res").textContent = "Working…";
     }
     // After Deny (or no answer in time): the tool never ran.
-    function skipCard(name) {
-      const el = cards[name];
+    function skipCard(key, name) {
+      const el = cards[key];
       if (!el) return;
       el.classList.remove("waiting", "running");
       el.classList.add("denied");
@@ -1395,14 +1402,15 @@
         const args = Object.values(ev.args || {}).map(v => JSON.stringify(v)).join(", ");
         const server = ev.server || owner[ev.name] || "my-tools";
         log("agent", `call ${ev.name}(${args})`);
-        if (cards[ev.name]?.classList.contains("waiting")) resumeCard(ev.name);
-        else addCard(ev.name, ev.args, server);
+        if (cards[keyOf(ev)]?.classList.contains("waiting")) resumeCard(keyOf(ev), ev.name);
+        else addCard(keyOf(ev), ev.name, ev.args, server);
         tiles[ev.name]?.lit?.classList.remove("ask");
-        tiles[ev.name]?.lit?.classList.add("on");
-        await beam(tiles[ev.name]?.beam, "g-down", true);
+        tileOn(ev.name);
+        // No "await": parallel calls send their beams at the same time.
+        beam(tiles[ev.name]?.beam, "g-down", true);
       }
       else if (ev.type === "tool_end" && ev.denied) {
-        skipCard(ev.name);
+        skipCard(keyOf(ev), ev.name);
         tiles[ev.name]?.lit?.classList.remove("ask");
         log("app", `${ev.name} skipped: not approved`);
         thinkingLine(true);
@@ -1410,13 +1418,13 @@
       else if (ev.type === "tool_end") {
         const result = String(ev.result || "");
         const ms = ev.ms ?? 0;
-        finishCard(ev.name, result, ms);
+        finishCard(keyOf(ev), ev.name, result, ms);
         $("mLatency").textContent = `${(ms / 1000).toFixed(2)} s`;
         const failed = /^error/i.test(result.trim());
         const server = ev.server || owner[ev.name] || "my-tools";
         log("mcp", `${server}: ${ev.name} ${failed ? "failed" : "ok"}, ${(ms / 1000).toFixed(2)} s`);
-        await beam(tiles[ev.name]?.beam, "g-up", false);
-        tiles[ev.name]?.lit?.classList.remove("on");
+        const name = ev.name;
+        beam(tiles[name]?.beam, "g-up", false).then(() => tileOff(name));
         thinkingLine(true);
       }
       else if (ev.type === "answer") {
@@ -1455,8 +1463,14 @@
           const chunk = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
           if (!chunk.startsWith("data: ")) continue;
           const ev = JSON.parse(chunk.slice(6));
-          if (ev.type === "tool_start") started[ev.name] = performance.now();
-          if (ev.type === "tool_end") ev.ms = performance.now() - (started[ev.name] ?? performance.now());
+          // Each call is timed on its own (key = call id), so parallel calls of
+          // the same tool don't share one clock. The server's own measurement
+          // (ev.seconds) is the most exact, so it wins when present.
+          const key = ev.call || ev.name;
+          if (ev.type === "tool_start") started[key] = performance.now();
+          if (ev.type === "tool_end") {
+            ev.ms = ev.seconds != null ? ev.seconds * 1000 : performance.now() - (started[key] ?? performance.now());
+          }
           play(ev);
         }
       }
@@ -1500,6 +1514,7 @@
       startTurn();
       resetRun();
       Object.keys(cards).forEach(k => delete cards[k]);
+      Object.keys(busy).forEach(k => delete busy[k]);
       play({ type: "ask" });
       try {
         if (DEMO) await demo(); else await stream(text);

@@ -72,6 +72,10 @@ THINKING = {"gemini-3.5-flash-lite": "minimal", "gemini-3.8-flash": "low"}
 # slower, so after a question is done we keep only the start of them.
 OLD_RESULT_LIMIT = 400
 
+# SPEED: remember at most this many questions (with their tool calls and
+# answers). Older ones are forgotten, so a long chat stays fast.
+MAX_QUESTIONS = 10
+
 # Models Gemini said do not exist (404). Skipped for the rest of the
 # session, so each question does not waste a request on them.
 MISSING_MODELS = set()
@@ -180,6 +184,20 @@ def shrink_old_results(messages):
             text = answer.response.get("result")
             if isinstance(text, str) and len(text) > OLD_RESULT_LIMIT:
                 answer.response["result"] = text[:OLD_RESULT_LIMIT] + " ...(shortened)"
+
+
+def forget_old_questions(messages):
+    """SPEED: call this BEFORE adding a new question. It keeps the last
+    MAX_QUESTIONS - 1 old questions, so with the new one there are at most
+    MAX_QUESTIONS. It cuts only where a question starts, so a tool call is
+    never separated from its result."""
+    starts = [
+        i for i, content in enumerate(messages)
+        if content.role == "user" and any(part.text for part in content.parts or [])
+    ]
+    keep = MAX_QUESTIONS - 1
+    if len(starts) > keep:
+        del messages[:starts[len(starts) - keep]]
 
 
 async def ask_gemini(llm, messages, config, first=0):
@@ -466,27 +484,31 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
 
         messages.append(response.candidates[0].content)
 
-        results = []
-        for call in response.function_calls:
+        # SPEED: Gemini can ask for several tools at once (weather in 3 cities).
+        # 1) Ask for any approvals first, one at a time (you answer one card at a time).
+        # 2) Then run all the allowed tools AT THE SAME TIME, instead of one by one.
+        calls = response.function_calls
+        results = [None] * len(calls)  # answers go back to Gemini in the same order
+        allowed_jobs = []
+        for i, call in enumerate(calls):
             args = dict(call.args or {})
             server_name = owners.get(call.name, "my-tools")
+            call_id = f"{step}.{i + 1}"  # each call gets its own id (and its own card)
 
             # STEP 7: HUMAN IN THE LOOP. Stop and ask before a tool that changes
             # something (7), or that opens a link you did not type (7b).
             reason = approval_reason(toolbox, call.name, args, messages)
             if approve and reason:
-                allowed = await approve(call.name, args, server_name, reason)
+                allowed = await approve(call.name, args, server_name, reason, call_id)
                 if not allowed:
                     await report("tool_end", name=call.name, result=DENIED,
-                                 server=server_name, denied=True)
-                    part = types.Part.from_function_response(
-                        name=call.name, response={"result": DENIED}
-                    )
-                    part.function_response.id = call.id
-                    results.append(part)
+                                 server=server_name, denied=True, call=call_id)
+                    results[i] = tool_answer(call, DENIED)
                     continue  # the tool never runs
+            allowed_jobs.append((i, call, args, server_name, call_id))
 
-            await report("tool_start", name=call.name, args=args, server=server_name)
+        async def run_one(i, call, args, server_name, call_id):
+            await report("tool_start", name=call.name, args=args, server=server_name, call=call_id)
             started = time.perf_counter()
             result = await toolbox.call_tool(call.name, args)
             tool_seconds = round(time.perf_counter() - started, 2)  # TIMING
@@ -497,17 +519,22 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
             if result.is_error:
                 text = f"ERROR: {text}"
             await report("tool_end", name=call.name, result=text, server=server_name,
-                         seconds=tool_seconds)
+                         seconds=tool_seconds, call=call_id)
+            results[i] = tool_answer(call, text)
 
-            part = types.Part.from_function_response(
-                name=call.name, response={"result": text}
-            )
-            part.function_response.id = call.id
-            results.append(part)
+        # gather() starts every tool together and waits until all have finished.
+        await asyncio.gather(*(run_one(*job) for job in allowed_jobs))
 
         messages.append(types.Content(role="user", parts=results))
 
     return f"Stopped after {MAX_STEPS} steps without finishing the task."
+
+
+def tool_answer(call, text):
+    """Package a tool's result for Gemini, linked to the call it answers."""
+    part = types.Part.from_function_response(name=call.name, response={"result": text})
+    part.function_response.id = call.id
+    return part
 
 
 def timing_line(kind, data):
@@ -518,7 +545,7 @@ def timing_line(kind, data):
     return f"  [time] tool {data['name']} took {data['seconds']:.2f} s"
 
 
-async def ask_in_terminal(name, args, server, reason=""):
+async def ask_in_terminal(name, args, server, reason="", call_id=None):
     """STEP 7: the terminal version of the Approve / Deny buttons."""
     print(f"  [approval] {name} (from {server}) wants to run with {args}")
     if reason:
@@ -602,6 +629,7 @@ async def main():
                 print("Memory cleared. Starting a fresh conversation.")
                 continue
 
+            forget_old_questions(messages)  # SPEED: keep the memory short
             # Remember where this question starts, in case something fails.
             start = len(messages)
             messages.append(
