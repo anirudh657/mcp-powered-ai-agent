@@ -1,8 +1,18 @@
 """
-STEP 1: Our MCP server (the "connector").
+Our MCP server (the "connector"), named "my-tools".
 
-It offers 3 tools. Any AI app that understands MCP can use them.
-There is no AI in this file. It only says: "here are the tools I have".
+There is no AI in this file. It only says "here are the tools I have",
+and runs a tool when asked. Any AI app that understands MCP can use it.
+
+Its 9 tools, and the step that added each one:
+    get_weather, save_note, read_notes          Step 1
+    calculate                                   Step 5a
+    get_current_time, days_between              Step 5b
+    search_wikipedia                            Step 5c
+    list_files, read_file                       Step 5d
+
+Every tool carries an MCP label (Step 7): READ_ONLY tools run straight
+away, CHANGES tools (save_note) wait for the user's OK in the agent.
 """
 
 import ast
@@ -151,6 +161,10 @@ FUNCTIONS = {
 CONSTANTS = {"pi": math.pi, "e": math.e}
 
 
+class CalcError(Exception):
+    """Our own calculator messages (they never depend on the Python version)."""
+
+
 def safe_calculate(node):
     """Work out an expression piece by piece, allowing only safe parts."""
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
@@ -163,11 +177,11 @@ def safe_calculate(node):
         left = safe_calculate(node.left)
         right = safe_calculate(node.right)
         if isinstance(node.op, ast.Pow) and abs(right) > 1000:
-            raise ValueError("That power is too big.")
+            raise CalcError("That power is too big.")
         result = OPERATORS[type(node.op)](left, right)
         # Stop giant numbers (over ~300 digits) that would freeze the program.
         if isinstance(result, int) and result.bit_length() > 1000:
-            raise ValueError("The result is too big.")
+            raise CalcError("The result is too big.")
         return result
     if (
         isinstance(node, ast.Call)
@@ -176,7 +190,7 @@ def safe_calculate(node):
     ):
         args = [safe_calculate(arg) for arg in node.args]
         return FUNCTIONS[node.func.id](*args)
-    raise ValueError("Only numbers, + - * / ** % and maths functions are allowed.")
+    raise CalcError("Only numbers, + - * / ** % and maths functions are allowed.")
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -187,10 +201,19 @@ def calculate(expression: str) -> str:
     try:
         tree = ast.parse(expression.replace("^", "**"), mode="eval")
         result = safe_calculate(tree.body)
+    except CalcError as error:
+        return f"Error: {error}"
     except ZeroDivisionError:
         return "Error: cannot divide by zero."
-    except (ValueError, TypeError, SyntaxError, OverflowError) as error:
-        return f"Error: {error}"
+    # Python's own maths errors are worded differently in each Python version
+    # (log(0) says "math domain error" in 3.13 but "expected a positive input"
+    # in 3.14), so we always answer with our own clear sentence instead.
+    except ValueError:
+        return "Error: that maths is not possible (for example log(0) or the square root of a negative number)."
+    except OverflowError:
+        return "Error: The result is too big."
+    except (TypeError, SyntaxError):
+        return "Error: that is not a valid maths expression. Example: (2500 * 18 / 100) + sqrt(144)"
     if isinstance(result, float) and result.is_integer():
         result = int(result)
     return f"{expression} = {result}"

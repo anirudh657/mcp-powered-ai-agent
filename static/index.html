@@ -517,6 +517,58 @@
       border-radius: 5px;
     }
 
+    .answer p {
+      margin: 0 0 8px;
+    }
+
+    .answer h4 {
+      margin: 12px 0 6px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .answer h4:first-child {
+      margin-top: 0;
+    }
+
+    .answer ul,
+    .answer ol {
+      margin: 0 0 8px;
+      padding-left: 22px;
+    }
+
+    .answer li {
+      margin: 2px 0;
+    }
+
+    .answer li::marker {
+      color: var(--agent);
+    }
+
+    .answer a {
+      color: var(--app);
+      text-underline-offset: 2px;
+    }
+
+    .answer pre {
+      margin: 0 0 8px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.35);
+      overflow-x: auto;
+    }
+
+    .answer pre code {
+      background: none;
+      padding: 0;
+      white-space: pre;
+    }
+
+    .answer> :last-child {
+      margin-bottom: 0;
+    }
+
     .error {
       font-size: 13.5px;
       line-height: 1.5;
@@ -1213,11 +1265,46 @@
         .replace(/\$([^$\n]+)\$/g, (all, m) => /[\\^_{]/.test(m) ? tidy(m) : all)   // only real maths, not prices like $5
         .replace(/\\\((.+?)\\\)/g, (all, m) => tidy(m));
     }
-    const format = s => esc(plainMath(s))
-      .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/^\s*[*-] /gm, "• ")
-      .replace(/\n/g, "<br>");
+    // A small, SAFE Markdown renderer for Gemini's answers.
+    // The whole text is escaped FIRST (esc), so nothing from a web page or a tool
+    // can ever become real HTML; only the patterns below add our own tags.
+    function inline(t) {
+      return t
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+        // [text](https://...) -> a link that opens in a new tab
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+        // a bare https://... address -> a link (not the ones already inside a link)
+        .replace(/(^|[\s(])(https?:\/\/[^\s<)]*[^\s<).,;:!?])/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+    }
+    function format(text) {
+      const lines = esc(plainMath(text)).split("\n");
+      let html = "", list = null, code = false;
+      const closeList = () => { if (list) { html += `</${list}>`; list = null; } };
+      const openList = kind => { if (list !== kind) { closeList(); html += `<${kind}>`; list = kind; } };
+      for (const raw of lines) {
+        const line = raw.trimEnd();
+        let m;
+        if (/^\s*```/.test(line)) {                                  // ``` code block
+          closeList(); html += code ? "</code></pre>" : "<pre><code>"; code = !code;
+        } else if (code) {
+          html += line + "\n";
+        } else if ((m = line.match(/^\s*#{1,4}\s+(.*)$/))) {          // # Heading
+          closeList(); html += `<h4>${inline(m[1])}</h4>`;
+        } else if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) {           // - bullet
+          openList("ul"); html += `<li>${inline(m[1])}</li>`;
+        } else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {         // 1. numbered
+          openList("ol"); html += `<li>${inline(m[1])}</li>`;
+        } else if (line.trim()) {                                    // normal line
+          closeList(); html += `<p>${inline(line)}</p>`;
+        } else {
+          closeList();                                               // blank line
+        }
+      }
+      closeList();
+      if (code) html += "</code></pre>";
+      return html;
+    }
     const scrollDown = () => { messages.scrollTop = messages.scrollHeight; };
 
     let turn = null;          // the assistant's reply area for the current question

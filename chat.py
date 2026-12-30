@@ -257,12 +257,6 @@ def to_gemini(tool):
     )
 
 
-async def get_tools(mcp_client):
-    """Ask ONE MCP server for its tools, in Gemini's format (Step 2)."""
-    answer = await mcp_client.list_tools()
-    return types.Tool(function_declarations=[to_gemini(t) for t in answer.tools])
-
-
 class ToolBox:
     """STEP 6a: one menu of tools from MANY MCP servers.
 

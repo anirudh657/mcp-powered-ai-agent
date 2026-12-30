@@ -8,14 +8,20 @@ page shows Approve / Deny. Your click is sent to /api/approve, and the
 agent continues (or skips the tool if you said no).
 
 The same agent as chat.py, but in the browser. While the agent works,
-this server STREAMS live events to the page:
+this server STREAMS live events to the page (Server-Sent Events):
 
-    thinking    -> the brain is deciding what to do
-    tool_start  -> a tool is called (the scooter rides to the tool character)
-    tool_end    -> the tool returned a result (the scooter rides back)
+    thinking    -> Gemini is deciding the next step
+    model       -> which Gemini model answered (amber = backup model)
+    usage       -> how many tokens this step used
+    timing      -> how long Gemini took for this step
+    approval    -> a tool waits for your Approve / Deny click
+    tool_start  -> a tool is called (its tile lights up, a beam drops to it)
+    tool_end    -> the tool returned a result (with how long it took)
     answer      -> the final answer
+    error       -> something failed (shown as one clear sentence)
 
-The page (static/index.html) turns those events into animations.
+The page (static/index.html) turns those events into the live stack,
+tool cards, metrics and log.
 
 Run:   python -m uvicorn web_app:app --host 127.0.0.1 --port 8080
        then open  http://127.0.0.1:8080
