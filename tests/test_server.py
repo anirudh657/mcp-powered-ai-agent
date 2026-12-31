@@ -152,5 +152,60 @@ def test_only_save_note_is_marked_as_changing_something():
             return {tool.name: tool.annotations.read_only_hint for tool in tools}
 
     read_only = asyncio.run(labels())
-    assert len(read_only) == 9
+    assert len(read_only) == 11
     assert [name for name, ro in read_only.items() if not ro] == ["save_note"]
+
+
+# ---------- STEP 11: charts ----------
+
+def test_plot_function_draws_a_sine_wave():
+    result = server.plot_function("sin(x)", -6.28, 6.28)
+    chart = result.chart
+    assert chart.kind == "line" and len(chart.values) == server.PLOT_POINTS
+    assert max(chart.values) == pytest.approx(1, abs=0.01)
+    assert min(chart.values) == pytest.approx(-1, abs=0.01)
+    assert "shown to the user" in result.summary
+
+
+def test_plot_function_leaves_gaps_where_maths_is_impossible():
+    chart = server.plot_function("log(x)", -2, 5).chart
+    assert chart.values[0] is None           # log(-2) does not exist: a gap
+    assert chart.values[-1] == pytest.approx(1.609, abs=0.001)
+
+
+@pytest.mark.parametrize("formula, x_min, x_max, problem", [
+    ("__import__('os')", -1, 1, "Only numbers"),   # still no way to run code
+    ("y + 1", -1, 1, "Use x as the variable"),
+    ("sin(x", -1, 1, "not a valid formula"),
+    ("x", 5, 1, "x_min must be smaller"),
+    ("sqrt(x)", -5, -1, "no real values"),
+])
+def test_plot_function_explains_problems(formula, x_min, x_max, problem):
+    with pytest.raises(server.ToolError, match=problem):
+        server.plot_function(formula, x_min, x_max)
+
+
+def test_make_chart_makes_a_bar_chart():
+    result = server.make_chart("Temperature", ["Delhi", "Mumbai"], [11.1, 25.6])
+    assert result.chart.kind == "bar" and result.chart.labels == ["Delhi", "Mumbai"]
+    assert "Highest: Mumbai" in result.summary
+
+
+def test_make_chart_needs_one_label_per_value():
+    with pytest.raises(server.ToolError, match="one label per value"):
+        server.make_chart("t", ["a"], [1, 2])
+
+
+def test_calculate_still_has_no_variables():
+    # x only exists inside plot_function, never in the normal calculator
+    assert server.calculate("x+1").startswith("Error: Only numbers")
+
+
+def test_chart_comes_back_as_structured_data():
+    async def call():
+        async with Client(server.mcp) as client:
+            return await client.call_tool("make_chart", {"title": "T", "labels": ["a"], "values": [1]})
+
+    result = asyncio.run(call())
+    assert result.structured_content["chart"]["values"] == [1.0]
+    assert "shown to the user" in result.structured_content["summary"]

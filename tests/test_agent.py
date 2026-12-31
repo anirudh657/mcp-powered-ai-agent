@@ -174,3 +174,40 @@ def test_a_wrong_api_key_does_not_switch_models():
     with pytest.raises(errors.APIError):
         ask(llm)
     assert llm.asked == [chat.MODELS[0]]
+
+
+# ---------- STEP 11: a chart goes to the page, Gemini gets only the summary ----------
+
+def test_chart_goes_to_the_page_and_gemini_reads_only_the_summary():
+    from mcp.types import CallToolResult, TextContent
+
+    chart = {"kind": "line", "title": "y = sin(x)", "labels": ["0"] * 101, "values": [0.5] * 101}
+
+    class ChartToolBox:
+        owner = {"plot_function": "my-tools"}
+        async def call_tool(self, name, args):
+            return CallToolResult(content=[TextContent(type="text", text="{...101 points...}")],
+                                  structured_content={"summary": "Graph shown.", "chart": chart})
+
+    class TwoStepGemini:
+        """Step 1: ask for plot_function. Step 2: answer, after reading the tool result."""
+        def __init__(self):
+            self.aio, self.models, self.tool_results = self, self, []
+        async def generate_content(self, model, contents, config):
+            last = contents[-1].parts[0]
+            if last.function_response:
+                self.tool_results.append(last.function_response.response["result"])
+                part = types.Part(text="Here is the graph.")
+            else:
+                part = types.Part(function_call=types.FunctionCall(id="1", name="plot_function", args={"expression": "sin(x)"}))
+            return types.GenerateContentResponse(candidates=[types.Candidate(content=types.Content(role="model", parts=[part]))])
+
+    events = []
+    async def on_event(kind, data):
+        events.append((kind, data))
+
+    llm = TwoStepGemini()
+    answer = asyncio.run(chat.run_agent(llm, ChartToolBox(), types.GenerateContentConfig(), [user("plot sin(x)")], on_event))
+    assert answer == "Here is the graph."
+    assert [d["chart"] for k, d in events if k == "chart"] == [chart]   # the page got the chart
+    assert llm.tool_results == ["Graph shown."]                          # Gemini got only the summary

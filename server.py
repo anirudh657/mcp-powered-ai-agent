@@ -4,12 +4,13 @@ Our MCP server (the "connector"), named "my-tools".
 There is no AI in this file. It only says "here are the tools I have",
 and runs a tool when asked. Any AI app that understands MCP can use it.
 
-Its 9 tools, and the step that added each one:
+Its 11 tools, and the step that added each one:
     get_weather, save_note, read_notes          Step 1
     calculate                                   Step 5a
     get_current_time, days_between              Step 5b
     search_wikipedia                            Step 5c
     list_files, read_file                       Step 5d
+    plot_function, make_chart                   Step 11
 
 Every tool carries an MCP label (Step 7): READ_ONLY tools run straight
 away, CHANGES tools (save_note) wait for the user's OK in the agent.
@@ -19,6 +20,7 @@ import ast
 import math
 import operator
 import time
+from typing import Literal
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -27,6 +29,7 @@ import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pydantic import BaseModel
 from pypdf import PdfReader
 
 mcp = MCPServer("my-tools")
@@ -165,17 +168,21 @@ class CalcError(Exception):
     """Our own calculator messages (they never depend on the Python version)."""
 
 
-def safe_calculate(node):
-    """Work out an expression piece by piece, allowing only safe parts."""
+def safe_calculate(node, variables=None):
+    """Work out an expression piece by piece, allowing only safe parts.
+    variables (Step 11): extra names, like {"x": 2.5} when plotting a graph."""
+    variables = variables or {}
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
         return node.value
+    if isinstance(node, ast.Name) and node.id in variables:
+        return variables[node.id]
     if isinstance(node, ast.Name) and node.id in CONSTANTS:
         return CONSTANTS[node.id]
     if isinstance(node, ast.UnaryOp) and type(node.op) in OPERATORS:
-        return OPERATORS[type(node.op)](safe_calculate(node.operand))
+        return OPERATORS[type(node.op)](safe_calculate(node.operand, variables))
     if isinstance(node, ast.BinOp) and type(node.op) in OPERATORS:
-        left = safe_calculate(node.left)
-        right = safe_calculate(node.right)
+        left = safe_calculate(node.left, variables)
+        right = safe_calculate(node.right, variables)
         if isinstance(node.op, ast.Pow) and abs(right) > 1000:
             raise CalcError("That power is too big.")
         result = OPERATORS[type(node.op)](left, right)
@@ -188,7 +195,7 @@ def safe_calculate(node):
         and isinstance(node.func, ast.Name)
         and node.func.id in FUNCTIONS
     ):
-        args = [safe_calculate(arg) for arg in node.args]
+        args = [safe_calculate(arg, variables) for arg in node.args]
         return FUNCTIONS[node.func.id](*args)
     raise CalcError("Only numbers, + - * / ** % and maths functions are allowed.")
 
@@ -407,6 +414,109 @@ def read_file(filename: str, part: int = 1) -> str:
     if part < total_parts:
         chunk += f"\n...[{total_parts - part} more part(s). Read part {part + 1} to continue.]"
     return header + chunk
+
+
+# ---------------------------------------------------------------
+# STEP 11: Charts
+# ---------------------------------------------------------------
+# A tool can return STRUCTURED data (a Pydantic model), not only text.
+# MCP then sends it as real fields with a schema ("structured output").
+# The agent shows the chart on the web page, and gives Gemini only the
+# short summary, so a chart with 100 points does not cost 100s of tokens.
+
+class Chart(BaseModel):
+    kind: Literal["line", "bar"]
+    title: str
+    x_label: str = ""
+    y_label: str = ""
+    labels: list[str]            # one label per point (x value or category)
+    values: list[float | None]   # None = a gap (e.g. log(x) where x <= 0)
+
+
+class ChartResult(BaseModel):
+    summary: str                 # what Gemini reads
+    chart: Chart                 # what the web page draws
+
+
+PLOT_POINTS = 101
+MAX_BARS = 50
+
+
+def short_number(value):
+    """2.0 -> '2', 3.14159 -> '3.14' (for labels and summaries)."""
+    return f"{value:.3g}" if abs(value) < 1e4 else f"{value:.4g}"
+
+
+@mcp.tool(annotations=READ_ONLY)
+def plot_function(expression: str, x_min: float = -10, x_max: float = 10) -> ChartResult:
+    """Draw a line graph of a maths formula in x, for example 'sin(x)', 'x**2 - 3*x'
+    or 'sqrt(x)'. Uses the same functions as calculate. Shows the graph to the user."""
+    formula = expression.split("=")[-1].strip()  # "y = x**2" -> "x**2"
+    if not x_min < x_max:
+        raise ToolError("x_min must be smaller than x_max.")
+    if abs(x_min) > 1e6 or abs(x_max) > 1e6:
+        raise ToolError("Keep x between -1,000,000 and 1,000,000.")
+    try:
+        tree = ast.parse(formula.replace("^", "**"), mode="eval")
+    except SyntaxError:
+        raise ToolError("That is not a valid formula. Example: sin(x) or x**2 - 3*x") from None
+
+    labels, values = [], []
+    for i in range(PLOT_POINTS):
+        x = x_min + (x_max - x_min) * i / (PLOT_POINTS - 1)
+        try:
+            y = safe_calculate(tree.body, {"x": x})
+        except CalcError as error:
+            raise ToolError(f"{error} Use x as the variable.") from None
+        except (ValueError, ZeroDivisionError, OverflowError, TypeError):
+            y = None  # impossible here (like log of a negative): leave a gap
+        if isinstance(y, complex) or (y is not None and (math.isnan(y) or abs(y) > 1e12)):
+            y = None
+        labels.append(short_number(x))
+        values.append(None if y is None else round(float(y), 6))
+
+    points = [(x, y) for x, y in zip(labels, values) if y is not None]
+    if not points:
+        raise ToolError(f"{formula} has no real values between {x_min} and {x_max}.")
+    low = min(points, key=lambda p: p[1])
+    high = max(points, key=lambda p: p[1])
+    gaps = PLOT_POINTS - len(points)
+    summary = (
+        f"The graph of y = {formula} for x from {short_number(x_min)} to {short_number(x_max)} "
+        f"is now shown to the user. Lowest y = {short_number(low[1])} at x = {low[0]}, "
+        f"highest y = {short_number(high[1])} at x = {high[0]}."
+        + (f" {gaps} of {PLOT_POINTS} points have no value (gaps)." if gaps else "")
+    )
+    return ChartResult(summary=summary, chart=Chart(
+        kind="line", title=f"y = {formula}", x_label="x", y_label="y", labels=labels, values=values,
+    ))
+
+
+@mcp.tool(annotations=READ_ONLY)
+def make_chart(
+    title: str,
+    labels: list[str],
+    values: list[float],
+    kind: Literal["bar", "line"] = "bar",
+    y_label: str = "",
+) -> ChartResult:
+    """Show the user a bar or line chart of some numbers, for example the temperature
+    in several cities (get the numbers with other tools first). One label per value."""
+    if len(labels) != len(values):
+        raise ToolError(f"Give one label per value (got {len(labels)} labels and {len(values)} values).")
+    if not 1 <= len(values) <= MAX_BARS:
+        raise ToolError(f"A chart needs between 1 and {MAX_BARS} values.")
+    pairs = list(zip(labels, values))
+    high = max(pairs, key=lambda p: p[1])
+    low = min(pairs, key=lambda p: p[1])
+    summary = (
+        f"A {kind} chart '{title}' with {len(values)} values is now shown to the user. "
+        f"Highest: {high[0]} ({short_number(high[1])}), lowest: {low[0]} ({short_number(low[1])})."
+    )
+    return ChartResult(summary=summary, chart=Chart(
+        kind=kind, title=title, y_label=y_label, labels=[str(label) for label in labels],
+        values=[float(v) for v in values],
+    ))
 
 
 if __name__ == "__main__":

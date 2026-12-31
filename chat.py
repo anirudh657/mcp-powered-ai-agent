@@ -3,6 +3,8 @@ STEP 4: Chat mode with memory.
 STEP 6a: Connect to SEVERAL MCP servers at once.
 STEP 6b: Tell the web page which server each tool comes from.
 STEP 7: Human in the loop. Tools that CHANGE something wait for your OK.
+STEP 11: Charts. A tool can return a chart as structured data; the agent
+sends the chart to the web page and gives Gemini only a short summary.
 STEP 7b: Prompt-injection guard. A tool that reaches the internet waits for
 your OK before it opens a link that YOU did not type.
 
@@ -94,6 +96,9 @@ If a task needs several steps, use the tools one after another until it is fully
 Use earlier messages in the conversation to understand words like "that" or "it".
 When the user gives a web link (URL), read it with the fetch tool.
 For general knowledge, use search_wikipedia (fast). Use fetch only for links.
+To draw a graph, use plot_function for a formula (like sin(x)) or make_chart for
+numbers you already have (like temperatures from get_weather). Do not describe
+the chart point by point: the user can see it.
 Never use fetch on search engines like Google or Bing: they block automated readers.
 If a tool fails, tell the user which tool failed and why. Do not guess an answer.
 When everything is finished, give a short final answer.
@@ -444,6 +449,10 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
             await on_event(kind, data)
         elif kind == "tool_start":
             print(f"  [tool] {data['name']} (from {data['server']}) {data['args']}")
+        elif kind == "chart":
+            chart = data["chart"]
+            print(f"  [chart] {chart['kind']} chart '{chart['title']}' "
+                  f"({len(chart['values'])} values) - open the web page to see it")
         elif kind == "timing" or (kind == "tool_end" and "seconds" in data):
             print(timing_line(kind, data))
         elif kind == "model" and data["fallback"]:
@@ -512,6 +521,12 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
             )
             if result.is_error:
                 text = f"ERROR: {text}"
+            # STEP 11: a structured result with a "chart" goes to the page, and
+            # Gemini reads only its short summary (not 100 data points).
+            data = getattr(result, "structured_content", None)
+            if not result.is_error and isinstance(data, dict) and isinstance(data.get("chart"), dict):
+                text = data.get("summary") or text
+                await report("chart", chart=data["chart"], name=call.name, call=call_id)
             await report("tool_end", name=call.name, result=text, server=server_name,
                          seconds=tool_seconds, call=call_id)
             results[i] = tool_answer(call, text)

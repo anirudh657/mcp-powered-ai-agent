@@ -799,6 +799,65 @@
       border-color: rgba(251, 191, 36, 0.45);
     }
 
+    /* STEP 11: charts in the chat */
+    .chart-card {
+      margin: 2px 0 4px;
+      padding: 12px 14px 8px;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--line);
+    }
+
+    .chart-card figcaption {
+      font-size: 13.5px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .chart-card svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      font-family: var(--mono);
+    }
+
+    .chart-card .chart-bar {
+      transform-box: fill-box;
+      transform-origin: bottom;
+      animation: bargrow .6s ease-out both;
+    }
+
+    .chart-card .chart-bar:hover {
+      filter: brightness(1.25);
+    }
+
+    .chart-card .curve {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+      animation: drawline 1s ease-out forwards;
+    }
+
+    @keyframes bargrow {
+      from {
+        transform: scaleY(0);
+      }
+    }
+
+    @keyframes drawline {
+      to {
+        stroke-dashoffset: 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+
+      .chart-card .chart-bar,
+      .chart-card .curve {
+        animation: none;
+        stroke-dashoffset: 0;
+      }
+    }
+
     .badge {
       font-size: 11.5px;
       font-weight: 500;
@@ -1019,12 +1078,15 @@
       spark: '<path d="M12 2c.6 4.6 3.4 7.4 8 8-4.6.6-7.4 3.4-8 8-.6-4.6-3.4-7.4-8-8 4.6-.6 7.4-3.4 8-8z"/>',
       user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
       link: '<path d="M10 13.5a4.5 4.5 0 0 0 6.4.4l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/><path d="M14 10.5a4.5 4.5 0 0 0-6.4-.4l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>',
+      graph: '<path d="M4 4v16h16"/><path d="M7 15c2-6 4-6 5-2s3 4 6-5"/>',
+      bars: '<path d="M4 20h16"/><rect x="6" y="11" width="3" height="7" rx="1"/><rect x="11" y="6" width="3" height="12" rx="1"/><rect x="16" y="9" width="3" height="9" rx="1"/>',
     };
     const LOOKS = {
       get_weather: ["Weather", "weather"], save_note: ["Save note", "pen"], read_notes: ["Read notes", "notes"],
       calculate: ["Calculator", "calc"], get_current_time: ["World clock", "clock"], days_between: ["Day counter", "calendar"],
       search_wikipedia: ["Wikipedia", "globe"], list_files: ["File list", "folder"], read_file: ["File reader", "file"],
       fetch: ["Web fetch", "link"],
+      plot_function: ["Graph", "graph"], make_chart: ["Chart", "bars"],
     };
     // Step 6b: which server owns each tool, and whether we wrote it ("yours")
     // or installed it ("ready-made"). Filled from /api/tools at start.
@@ -1431,6 +1493,86 @@
       el.querySelector(".card-status").innerHTML = `Denied<span class="tick bad"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#ff7a8a" stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span>`;
     }
 
+    // STEP 11: draw a chart (sent by plot_function or make_chart) as an SVG.
+    function niceTicks(lo, hi, count = 4) {
+      const raw = (hi - lo) / count, mag = 10 ** Math.floor(Math.log10(raw));
+      const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(st => raw <= st) || 10 * mag;
+      const start = Math.floor(lo / step) * step, end = Math.ceil(hi / step) * step;
+      const ticks = [];
+      for (let v = start; v <= end + step / 2; v += step) ticks.push(+v.toFixed(10));
+      return ticks;
+    }
+    function drawChart(chart) {
+      const W = 560, H = 250, L = 48, R = 14, T = 12, B = 36, pw = W - L - R, ph = H - T - B;
+      const vals = chart.values, n = vals.length, bar = chart.kind === "bar";
+      const real = vals.filter(v => v !== null && Number.isFinite(v));
+      let lo = Math.min(...real), hi = Math.max(...real);
+      if (bar) { lo = Math.min(0, lo); hi = Math.max(0, hi); }
+      if (lo === hi) { lo -= 1; hi += 1; }
+      const ticks = niceTicks(lo, hi), y0 = ticks[0], y1 = ticks[ticks.length - 1];
+      const y = v => T + (y1 - v) / (y1 - y0) * ph;
+      const band = pw / n, x = i => bar ? L + band * (i + 0.5) : L + (n === 1 ? pw / 2 : i / (n - 1) * pw);
+      const fmt = v => Math.abs(v) >= 1e4 || (v !== 0 && Math.abs(v) < 0.01) ? v.toExponential(1) : +v.toFixed(2) + "";
+      let svg = `<defs><linearGradient id="cbar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#6d5bd0"/></linearGradient>
+    <linearGradient id="carea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5be3ff" stop-opacity="0.28"/><stop offset="1" stop-color="#5be3ff" stop-opacity="0"/></linearGradient></defs>`;
+      for (const t of ticks) {   // grid lines and y labels
+        svg += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="${t === 0 && y0 < 0 ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.07)"}"/>`;
+        svg += `<text x="${L - 8}" y="${y(t) + 3.5}" text-anchor="end" font-size="10.5" fill="#9ca0a8">${fmt(t)}</text>`;
+      }
+      const numericX = !bar && n > 1 && chart.labels.every(l => l !== "" && Number.isFinite(+l));
+      if (numericX) {
+        // A number axis (like x in a graph): ticks at round numbers (-6, -4, ... 6).
+        const xs = chart.labels.map(Number), xmin = xs[0], xmax = xs[n - 1];
+        for (const t of niceTicks(xmin, xmax, 6)) {
+          if (t < xmin - 1e-9 || t > xmax + 1e-9) continue;
+          const px = L + (t - xmin) / (xmax - xmin) * pw;
+          svg += `<line x1="${px}" x2="${px}" y1="${T}" y2="${T + ph}" stroke="rgba(255,255,255,0.05)"/>`;
+          svg += `<text x="${px}" y="${H - B + 16}" text-anchor="middle" font-size="10.5" fill="#9ca0a8">${fmt(t)}</text>`;
+        }
+      } else {
+        const every = bar && n <= 12 ? 1 : Math.ceil(n / 8);   // at most ~8 labels
+        chart.labels.forEach((label, i) => {
+          if (i % every && i !== n - 1) return;
+          const short = label.length > 11 ? label.slice(0, 10) + "…" : label;
+          svg += `<text x="${x(i)}" y="${H - B + 16}" text-anchor="middle" font-size="10.5" fill="#9ca0a8">${esc(short)}</text>`;
+        });
+      }
+      if (bar) {
+        const bw = Math.min(46, band * 0.62), base = y(Math.max(y0, 0));
+        vals.forEach((v, i) => {
+          const top = Math.min(y(v), base), h = Math.max(1, Math.abs(y(v) - base));
+          svg += `<rect class="chart-bar" x="${x(i) - bw / 2}" y="${top}" width="${bw}" height="${h}" rx="4" fill="url(#cbar)" style="animation-delay:${i * 60}ms"><title>${esc(chart.labels[i])}: ${fmt(v)}</title></rect>`;
+          if (n <= 12) svg += `<text x="${x(i)}" y="${top - 5}" text-anchor="middle" font-size="10.5" fill="#ecebff">${fmt(v)}</text>`;
+        });
+      } else {
+        // one path per run of real values, so gaps (null) stay empty
+        let runs = [], run = [];
+        vals.forEach((v, i) => { if (v === null || !Number.isFinite(v)) { if (run.length) runs.push(run); run = []; } else run.push(i); });
+        if (run.length) runs.push(run);
+        const base = y(Math.max(y0, Math.min(0, y1)));
+        for (const r of runs) {
+          const d = r.map((i, k) => `${k ? "L" : "M"}${x(i).toFixed(1)} ${y(vals[i]).toFixed(1)}`).join(" ");
+          svg += `<path d="${d} L${x(r[r.length - 1]).toFixed(1)} ${base} L${x(r[0]).toFixed(1)} ${base} Z" fill="url(#carea)"/>`;
+          svg += `<path class="curve" pathLength="1" d="${d}" fill="none" stroke="#5be3ff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+        }
+        vals.forEach((v, i) => {   // invisible dots: hover any point to see its value
+          if (v === null) return;
+          const dot = n <= 30 ? `fill="#5be3ff" r="3.2"` : `fill="transparent" r="5"`;
+          svg += `<circle cx="${x(i)}" cy="${y(v)}" ${dot}><title>${esc(chart.labels[i])}: ${fmt(v)}</title></circle>`;
+        });
+      }
+      if (chart.y_label) svg += `<text x="12" y="${T + ph / 2}" transform="rotate(-90 12 ${T + ph / 2})" text-anchor="middle" font-size="10.5" fill="#9ca0a8">${esc(chart.y_label)}</text>`;
+      if (chart.x_label) svg += `<text x="${W - R}" y="${H - 4}" text-anchor="end" font-size="10.5" fill="#9ca0a8">${esc(chart.x_label)}</text>`;
+
+      const fig = document.createElement("figure");
+      fig.className = "chart-card";
+      fig.innerHTML = `<figcaption></figcaption><svg viewBox="0 0 ${W} ${H}" role="img">${svg}</svg>`;
+      fig.querySelector("figcaption").textContent = chart.title;
+      fig.querySelector("svg").setAttribute("aria-label", `${chart.kind} chart: ${chart.title}`);
+      turn.insertBefore(fig, turn.querySelector(".thinking-line"));
+      scrollDown();
+    }
+
     function addAnswer(text, isError) {
       thinkingLine(false);
       const el = document.createElement("div");
@@ -1461,6 +1603,10 @@
       }
       else if (ev.type === "usage") {
         run.tokens += ev.tokens || 0; showMetrics();
+      }
+      else if (ev.type === "chart") {
+        drawChart(ev.chart);
+        log("app", `chart shown: ${ev.chart.title}`);
       }
       else if (ev.type === "timing") {
         // TIMING: how long Gemini took to answer this step
