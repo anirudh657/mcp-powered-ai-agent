@@ -5,6 +5,7 @@ STEP 6b: Tell the web page which server each tool comes from.
 STEP 7: Human in the loop. Tools that CHANGE something wait for your OK.
 STEP 11: Charts. A tool can return a chart as structured data; the agent
 sends the chart to the web page and gives Gemini only a short summary.
+STEP 12: Search inside your files (simple RAG) with the search_files tool.
 STEP 7b: Prompt-injection guard. A tool that reaches the internet waits for
 your OK before it opens a link that YOU did not type.
 
@@ -96,6 +97,9 @@ If a task needs several steps, use the tools one after another until it is fully
 Use earlier messages in the conversation to understand words like "that" or "it".
 When the user gives a web link (URL), read it with the fetch tool.
 For general knowledge, use search_wikipedia (fast). Use fetch only for links.
+For questions about what the user's files say, use search_files first: it finds the
+best passages in ALL files. Answer from those passages and name the file and page.
+Use read_file only when the user wants one whole file read or summarised.
 To draw a graph, use plot_function for a formula (like sin(x)) or make_chart for
 numbers you already have (like temperatures from get_weather). Do not describe
 the chart point by point: the user can see it.

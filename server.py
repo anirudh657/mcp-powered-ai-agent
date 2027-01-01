@@ -4,13 +4,14 @@ Our MCP server (the "connector"), named "my-tools".
 There is no AI in this file. It only says "here are the tools I have",
 and runs a tool when asked. Any AI app that understands MCP can use it.
 
-Its 11 tools, and the step that added each one:
+Its 12 tools, and the step that added each one:
     get_weather, save_note, read_notes          Step 1
     calculate                                   Step 5a
     get_current_time, days_between              Step 5b
     search_wikipedia                            Step 5c
     list_files, read_file                       Step 5d
     plot_function, make_chart                   Step 11
+    search_files                                Step 12
 
 Every tool carries an MCP label (Step 7): READ_ONLY tools run straight
 away, CHANGES tools (save_note) wait for the user's OK in the agent.
@@ -19,9 +20,11 @@ away, CHANGES tools (save_note) wait for the user's OK in the agent.
 import ast
 import math
 import operator
+import re
 import time
-from typing import Literal
+from collections import Counter
 from datetime import date, datetime
+from typing import Literal
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -517,6 +520,146 @@ def make_chart(
         kind=kind, title=title, y_label=y_label, labels=[str(label) for label in labels],
         values=[float(v) for v in values],
     ))
+
+
+# ---------------------------------------------------------------
+# STEP 12: Search inside your files (simple RAG)
+# ---------------------------------------------------------------
+# RAG = Retrieval-Augmented Generation. Instead of giving Gemini whole files
+# (slow, many tokens), we first RETRIEVE the few passages that match the
+# question, and Gemini answers from those (it is AUGMENTED with them).
+#
+# How the search works, step by step:
+#   1. Split every file into passages of about 700 characters. Passages
+#      overlap a little, so a sentence cut in two still appears whole once.
+#   2. Score every passage with BM25, the classic search-engine formula:
+#      a word counts more if it appears often in the passage, and if it
+#      is RARE in the other passages ("sales" beats "the").
+#   3. Return the best 3 passages, with their file name and page number.
+# No internet and no extra packages. Files already read are remembered,
+# and read again only when they change.
+
+PASSAGE_SIZE = 700
+PASSAGE_OVERLAP = 120
+TOP_PASSAGES = 3
+STOP_WORDS = set(
+    "a an and are as at be by for from has have he her his i in is it its me my of on or "
+    "our she that the their them they this to was we were what when where which who why "
+    "will with you your about can do does did how tell show find".split()
+)
+_passages_cache = {}  # file path -> (time it changed, size, its passages)
+
+
+def search_words(text):
+    """'Sales went UP in December!' -> ['sale', 'went', 'up', 'december']"""
+    found = []
+    for word in re.findall(r"[a-z0-9]+", text.lower()):
+        if word in STOP_WORDS:
+            continue
+        if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]  # "sales" and "sale" count as the same word
+        found.append(word)
+    return found
+
+
+def split_into_passages(text):
+    """Cut a long text into overlapping passages, ending at a sentence if possible."""
+    text = re.sub(r"[ \t]+", " ", text).strip()
+    passages, start = [], 0
+    while start < len(text):
+        end = min(len(text), start + PASSAGE_SIZE)
+        if end < len(text):
+            cut = max(text.rfind(". ", start + PASSAGE_SIZE // 2, end),
+                      text.rfind("\n", start + PASSAGE_SIZE // 2, end))
+            if cut > start:
+                end = cut + 1
+        piece = text[start:end].strip()
+        if piece:
+            passages.append(piece)
+        if end >= len(text):
+            break
+        start = max(end - PASSAGE_OVERLAP, start + 1)
+        space = text.find(" ", start)
+        start = space + 1 if 0 <= space < end else start  # don't start mid-word
+    return passages
+
+
+def passages_of(path):
+    """All passages of one file: [{file, page, text, words}]. Remembered until the file changes."""
+    info = path.stat()
+    stamp = (info.st_mtime, info.st_size)
+    cached = _passages_cache.get(path)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    if path.suffix.lower() == ".pdf":
+        pages = [(n, page.extract_text() or "") for n, page in enumerate(PdfReader(path).pages, 1)]
+    else:
+        pages = [(None, path.read_text(encoding="utf-8", errors="replace"))]
+    name = path.relative_to(FILES_FOLDER).as_posix()
+    passages = [
+        {"file": name, "page": page, "text": piece, "words": Counter(search_words(piece))}
+        for page, text in pages
+        for piece in split_into_passages(text)
+    ]
+    _passages_cache[path] = (stamp, passages)
+    return passages
+
+
+@mcp.tool(annotations=READ_ONLY)
+def search_files(query: str) -> str:
+    """Search inside ALL the user's files (PDF and text) and return the passages that
+    best match the question, with the file name and page. Use this first for any
+    question about what the user's files say. Use read_file to read one whole file."""
+    terms = search_words(query)
+    if not terms:
+        return "Error: give some words to search for, for example 'sales in December'."
+    files = sorted(
+        p for p in FILES_FOLDER.rglob("*")
+        if p.is_file() and (p.suffix.lower() in TEXT_TYPES or p.suffix.lower() == ".pdf")
+    )
+    if not files:
+        return "The 'files' folder is empty. Ask the user to put a file in it."
+
+    passages, unreadable = [], []
+    for path in files:
+        try:
+            passages += passages_of(path)
+        except Exception:  # a broken or locked file: skip it, search the rest
+            unreadable.append(path.name)
+    if not passages:
+        return "None of the files has readable text (scanned PDFs have no text)."
+
+    # BM25 scoring
+    count = len(passages)
+    average_length = sum(sum(p["words"].values()) for p in passages) / count
+    k1, b = 1.5, 0.75
+    scored = []
+    for passage in passages:
+        length = sum(passage["words"].values())
+        score = 0.0
+        for term in set(terms):
+            in_passage = passage["words"][term]
+            if not in_passage:
+                continue
+            in_how_many = sum(1 for p in passages if p["words"][term])
+            rarity = math.log((count - in_how_many + 0.5) / (in_how_many + 0.5) + 1)
+            score += rarity * in_passage * (k1 + 1) / (
+                in_passage + k1 * (1 - b + b * length / average_length)
+            )
+        if score > 0:
+            scored.append((score, passage))
+    scored.sort(key=lambda item: item[0], reverse=True)
+
+    note = f" (could not read: {', '.join(unreadable)})" if unreadable else ""
+    if not scored:
+        return (f"No passage in your {len(files)} file(s) mentions '{query}'{note}. "
+                "Try other words, or use read_file to read a whole file.")
+    lines = [f"Best passages for '{query}' from your {len(files)} file(s){note}. "
+             "Answer from them and name the file (and page) you used:"]
+    for rank, (score, passage) in enumerate(scored[:TOP_PASSAGES], start=1):
+        where = passage["file"] + (f", page {passage['page']}" if passage["page"] else "")
+        lines.append(f"\n[{rank}] {where}\n{passage['text']}")
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

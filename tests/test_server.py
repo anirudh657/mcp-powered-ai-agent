@@ -152,7 +152,7 @@ def test_only_save_note_is_marked_as_changing_something():
             return {tool.name: tool.annotations.read_only_hint for tool in tools}
 
     read_only = asyncio.run(labels())
-    assert len(read_only) == 11
+    assert len(read_only) == 12
     assert [name for name, ro in read_only.items() if not ro] == ["save_note"]
 
 
@@ -209,3 +209,79 @@ def test_chart_comes_back_as_structured_data():
     result = asyncio.run(call())
     assert result.structured_content["chart"]["values"] == [1.0]
     assert "shown to the user" in result.structured_content["summary"]
+
+
+# ---------- STEP 12: search inside your files (RAG) ----------
+
+def make_pdf(path, pages):
+    """Write a small real PDF with one page per text (for testing only)."""
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", None,
+               "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    kids = []
+    for text in pages:
+        stream = "BT /F1 11 Tf 50 780 Td 14 TL " + " ".join(f"({line}) '" for line in text.split("\n")) + " ET"
+        objects.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {len(objects)} 0 R "
+                       "/Resources << /Font << /F1 3 0 R >> >> >>")
+        kids.append(f"{len(objects)} 0 R")
+    objects[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
+    out, offsets = "%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n"
+    start = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF"
+    path.write_text(out, encoding="latin-1")
+
+
+@pytest.fixture
+def library(files_folder):
+    """A 'files' folder with a 3-page PDF and two text files."""
+    make_pdf(files_folder / "report.pdf", [
+        "Team overview.\nWe have 42 employees in Pune and Delhi.",
+        "Finance.\nSales went up 12% in December.",
+        "Plans.\nWe will open a new office in Bengaluru."])
+    (files_folder / "meeting.txt").write_text("The product launch moved to March 2027.")
+    (files_folder / "chai.md").write_text("Masala chai: boil water with ginger and cardamom.")
+    return files_folder
+
+
+@pytest.mark.parametrize("question, best_place", [
+    ("how much did sales go up in December", "report.pdf, page 2"),
+    ("where is the new office", "report.pdf, page 3"),
+    ("how many employees", "report.pdf, page 1"),
+    ("when is the product launch", "meeting.txt"),
+    ("chai with ginger", "chai.md"),
+])
+def test_search_finds_the_right_file_and_page(library, question, best_place):
+    result = server.search_files(question)
+    assert result.split("[1] ")[1].startswith(best_place)
+
+
+def test_search_explains_when_nothing_matches(library):
+    assert "No passage" in server.search_files("quantum physics")
+
+
+def test_search_never_looks_outside_the_files_folder(library):
+    # secret.txt (made by the files_folder fixture) sits NEXT TO the folder
+    result = server.search_files("GEMINI_API_KEY")
+    assert "No passage" in result and "do-not-leak" not in result
+
+
+def test_search_notices_when_a_file_changes(library):
+    assert "March" in server.search_files("product launch")
+    (library / "meeting.txt").write_text("Update: the product launch is now in June, later than planned.")
+    assert "June" in server.search_files("product launch")
+
+
+def test_search_in_an_empty_folder(files_folder):
+    assert "empty" in server.search_files("anything")
+
+
+def test_long_text_is_split_into_overlapping_passages():
+    text = " ".join(f"Sentence number {i} is here." for i in range(200))
+    passages = server.split_into_passages(text)
+    assert len(passages) > 3
+    assert all(len(p) <= server.PASSAGE_SIZE for p in passages)
+    assert "Sentence number 199" in passages[-1]   # nothing at the end is lost
