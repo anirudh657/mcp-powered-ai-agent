@@ -114,6 +114,10 @@
   .avatar { width: 28px; height: 28px; border-radius: 9px; background: rgba(167,139,250,0.16); display: grid; place-items: center; }
   .turn-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .answer { font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere; }
+  /* STEP 13: the answer grows word by word, with a blinking cursor at the end */
+  .answer.streaming > :last-child::after { content: ""; display: inline-block; width: 7px; height: 1.05em; margin-left: 3px; vertical-align: -2px; border-radius: 1px; background: var(--agent); animation: caret 1s steps(2) infinite; }
+  @keyframes caret { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .answer.streaming > :last-child::after { animation: none; } }
   .answer code { font-family: var(--mono); font-size: 12.5px; background: rgba(255,255,255,0.07); padding: 1px 5px; border-radius: 5px; }
   .answer p { margin: 0 0 8px; }
   .answer h4 { margin: 12px 0 6px; font-size: 15px; font-weight: 600; color: var(--text); }
@@ -485,7 +489,7 @@ async function beam(path, gradient, forward, duration = 480) {  // short, so the
 // 3. Metrics and log
 // =====================================================================
 let maxSteps = 8;
-const run = { calls: 0, steps: 0, tokens: 0, started: 0 };
+const run = { calls: 0, steps: 0, tokens: 0, started: 0, firstWords: 0 };
 function resetRun() {
   Object.assign(run, { calls: 0, steps: 0, tokens: 0 });
   showMetrics();
@@ -782,8 +786,35 @@ function drawChart(chart) {
   scrollDown();
 }
 
+// STEP 13: the live answer that grows word by word.
+const live = { el: null, text: "" };
+function growAnswer(piece) {
+  if (!live.el) {
+    thinkingLine(false);
+    live.el = document.createElement("div");
+    live.el.className = "answer streaming";
+    turn.appendChild(live.el);
+    if (!run.firstWords) run.firstWords = performance.now();   // TIMING: when reading can start
+  }
+  live.text += piece;
+  live.el.innerHTML = format(live.text);   // format() escapes everything first: safe
+  scrollDown();
+}
+function clearLiveAnswer() {
+  live.el?.remove();
+  live.el = null; live.text = "";
+}
+
 function addAnswer(text, isError) {
   thinkingLine(false);
+  if (live.el && !isError) {               // the streamed answer becomes the final one
+    live.el.classList.remove("streaming");
+    live.el.innerHTML = format(text);
+    live.el = null; live.text = "";
+    scrollDown();
+    return;
+  }
+  clearLiveAnswer();
   const el = document.createElement("div");
   el.className = isError ? "error" : "answer";
   if (isError) el.textContent = text; else el.innerHTML = format(text);
@@ -800,6 +831,8 @@ const play = ev => (playing = playing.then(() => handle(ev)).catch(console.error
 async function handle(ev) {
   if (ev.type === "ask") {
     run.started = performance.now();   // TIMING: start the clock
+    run.firstWords = 0;
+    clearLiveAnswer();
     log("app", "question received");
     await beam(geo.top, "g-ask", true);
   }
@@ -869,11 +902,24 @@ async function handle(ev) {
     beam(tiles[name]?.beam, "g-up", false).then(() => tileOff(name));
     thinkingLine(true);
   }
+  else if (ev.type === "answer_delta") {
+    stack.classList.remove("thinking");
+    growAnswer(ev.text);
+  }
+  else if (ev.type === "answer_reset") {
+    clearLiveAnswer();   // those words were only a lead-in before a tool call
+    run.firstWords = 0;  // so "first words" measures the real answer
+    thinkingLine(true);
+  }
   else if (ev.type === "answer") {
     stack.classList.remove("thinking");
     addAnswer(ev.text, false);          // show the answer at once...
-    const total = run.started ? ` in ${((performance.now() - run.started) / 1000).toFixed(2)} s total` : "";
-    log("app", `answer shown${total}`);
+    const secs = t => ((t - run.started) / 1000).toFixed(2);
+    if (run.started) {
+      log("app", run.firstWords
+        ? `answer: first words ${secs(run.firstWords)} s, complete ${secs(performance.now())} s`
+        : `answer shown in ${secs(performance.now())} s total`);
+    }
     await beam(geo.top, "g-answer", false);   // ...while its beam rises
   }
   else if (ev.type === "error") {

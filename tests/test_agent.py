@@ -119,20 +119,31 @@ def test_gemini_errors_show_their_code():
 
 # ---------- model fallback ----------
 
+def chunk(*parts):
+    """One streamed piece of a Gemini reply."""
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=types.Content(role="model", parts=list(parts)))])
+
+
+async def stream_of(*chunks):
+    for piece in chunks:
+        yield piece
+
+
 class FakeGemini:
-    """A fake Gemini: each model answers with the given HTTP code."""
+    """A fake streaming Gemini: each model answers with the given HTTP code."""
 
     def __init__(self, codes):
         self.codes, self.asked = codes, []
         self.aio = self
         self.models = self
 
-    async def generate_content(self, model, contents, config):
+    async def generate_content_stream(self, model, contents, config):
         self.asked.append(model)
         code = self.codes.get(model, 200)
         if code != 200:
             raise errors.APIError(code, {"error": {"code": code, "message": "fake", "status": "X"}})
-        return f"answer from {model}"
+        return stream_of(chunk(types.Part(text=f"answer from {model}")))
 
 
 @pytest.fixture(autouse=True)
@@ -159,7 +170,7 @@ def test_main_model_answers_when_it_works():
 def test_backup_model_answers_when_main_fails(code):
     llm = FakeGemini({chat.MODELS[0]: code})
     response, used = ask(llm)
-    assert used == 1 and response == f"answer from {chat.MODELS[1]}"
+    assert used == 1 and response.text == f"answer from {chat.MODELS[1]}"
 
 
 def test_a_model_that_hit_its_limit_is_skipped_next_time():
@@ -193,14 +204,14 @@ def test_chart_goes_to_the_page_and_gemini_reads_only_the_summary():
         """Step 1: ask for plot_function. Step 2: answer, after reading the tool result."""
         def __init__(self):
             self.aio, self.models, self.tool_results = self, self, []
-        async def generate_content(self, model, contents, config):
+        async def generate_content_stream(self, model, contents, config):
             last = contents[-1].parts[0]
             if last.function_response:
                 self.tool_results.append(last.function_response.response["result"])
                 part = types.Part(text="Here is the graph.")
             else:
                 part = types.Part(function_call=types.FunctionCall(id="1", name="plot_function", args={"expression": "sin(x)"}))
-            return types.GenerateContentResponse(candidates=[types.Candidate(content=types.Content(role="model", parts=[part]))])
+            return stream_of(chunk(part))
 
     events = []
     async def on_event(kind, data):
@@ -211,3 +222,83 @@ def test_chart_goes_to_the_page_and_gemini_reads_only_the_summary():
     assert answer == "Here is the graph."
     assert [d["chart"] for k, d in events if k == "chart"] == [chart]   # the page got the chart
     assert llm.tool_results == ["Graph shown."]                          # Gemini got only the summary
+
+
+# ---------- STEP 13: streaming ----------
+
+def test_pieces_are_joined_and_thought_signatures_are_kept():
+    call = types.Part(function_call=types.FunctionCall(name="get_weather", args={"city": "Delhi"}),
+                      thought_signature=b"sig-call")
+    parts = [types.Part(text="Let me "), types.Part(text="check", thought_signature=b"sig-text"), call]
+    joined = chat.join_text_parts(parts)
+    assert [p.text for p in joined] == ["Let me check", None]
+    assert joined[0].thought_signature == b"sig-text"      # not lost when joining
+    assert joined[1].thought_signature == b"sig-call"      # tool call kept as it was
+
+
+def test_words_arrive_one_by_one_and_the_full_reply_is_rebuilt():
+    class WordByWordGemini:
+        def __init__(self):
+            self.aio = self.models = self
+        async def generate_content_stream(self, model, contents, config):
+            return stream_of(chunk(types.Part(text="It is ")), chunk(types.Part(text="11 degrees ")),
+                             chunk(types.Part(text="in Delhi.", thought_signature=b"s")))
+
+    words = []
+    async def on_text(text):
+        words.append(text)
+
+    response = asyncio.run(chat.stream_reply(WordByWordGemini(), "m", [user("hi")], types.GenerateContentConfig(), on_text))
+    assert words == ["It is ", "11 degrees ", "in Delhi."]
+    assert response.text == "It is 11 degrees in Delhi."
+    assert response.candidates[0].content.parts[0].thought_signature == b"s"
+
+
+def test_a_lead_in_before_a_tool_call_is_cleared_from_the_page():
+    class LeadInGemini:
+        def __init__(self):
+            self.aio = self.models = self
+        async def generate_content_stream(self, model, contents, config):
+            if contents[-1].parts[0].function_response:
+                return stream_of(chunk(types.Part(text="Done: 42.")))
+            return stream_of(chunk(types.Part(text="Let me calculate. ")),
+                             chunk(types.Part(function_call=types.FunctionCall(id="1", name="calculate", args={"expression": "6*7"}))))
+
+    class CalcToolBox:
+        owner = {"calculate": "my-tools"}
+        async def call_tool(self, name, args):
+            from mcp.types import CallToolResult, TextContent
+            return CallToolResult(content=[TextContent(type="text", text="6*7 = 42")])
+
+    events = []
+    async def on_event(kind, data):
+        events.append(kind if kind != "answer_delta" else f"words:{data['text']}")
+
+    answer = asyncio.run(chat.run_agent(LeadInGemini(), CalcToolBox(), types.GenerateContentConfig(), [user("6*7?")], on_event))
+    assert answer == "Done: 42."
+    shown = [e for e in events if e.startswith("words:") or e in ("answer_reset", "tool_start")]
+    assert shown == ["words:Let me calculate. ", "answer_reset", "tool_start", "words:Done: 42."]
+
+
+def test_a_model_that_fails_halfway_is_cleared_before_the_backup_answers():
+    class HalfwayGemini:
+        def __init__(self):
+            self.aio = self.models = self
+        async def generate_content_stream(self, model, contents, config):
+            if model == chat.MODELS[0]:
+                async def broken():
+                    yield chunk(types.Part(text="Half an ans"))
+                    raise errors.APIError(503, {"error": {"code": 503, "message": "busy", "status": "X"}})
+                return broken()
+            return stream_of(chunk(types.Part(text="Full answer.")))
+
+    events = []
+    async def on_text(text):
+        events.append(f"words:{text}")
+    async def on_restart():
+        events.append("restart")
+
+    response, used = asyncio.run(chat.ask_gemini(HalfwayGemini(), [user("hi")], types.GenerateContentConfig(),
+                                                  on_text=on_text, on_restart=on_restart))
+    assert used == 1 and response.text == "Full answer."
+    assert events == ["words:Half an ans", "restart", "words:Full answer."]

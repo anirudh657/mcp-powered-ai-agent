@@ -6,6 +6,7 @@ STEP 7: Human in the loop. Tools that CHANGE something wait for your OK.
 STEP 11: Charts. A tool can return a chart as structured data; the agent
 sends the chart to the web page and gives Gemini only a short summary.
 STEP 12: Search inside your files (simple RAG) with the search_files tool.
+STEP 13: Streaming. Gemini's answer reaches the web page word by word.
 STEP 7b: Prompt-injection guard. A tool that reaches the internet waits for
 your OK before it opens a link that YOU did not type.
 
@@ -157,7 +158,48 @@ def make_gemini_client(api_key):
     )
 
 
-async def ask_one_model(llm, model, messages, config):
+async def stream_reply(llm, model, messages, config, on_text=None):
+    """STEP 13: ask Gemini with STREAMING. The reply arrives in small pieces;
+    each piece of answer text is passed to on_text at once (the web page
+    shows it word by word). At the end, all pieces are joined back into ONE
+    normal reply, for memory and for tool calls.
+
+    Important: Gemini 3 adds hidden "thought signatures" to some pieces. We
+    keep every piece's signature, because Gemini refuses the next request
+    if a signature from its earlier reply is missing."""
+    parts, usage = [], None
+    async for chunk in await llm.aio.models.generate_content_stream(
+        model=model, contents=messages, config=config
+    ):
+        if chunk.usage_metadata:
+            usage = chunk.usage_metadata  # the last piece has the final count
+        candidate = chunk.candidates[0] if chunk.candidates else None
+        for part in (candidate.content.parts or []) if candidate and candidate.content else []:
+            parts.append(part)
+            if part.text and not part.thought and on_text:
+                await on_text(part.text)
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=types.Content(role="model", parts=join_text_parts(parts)))],
+        usage_metadata=usage,
+    )
+
+
+def join_text_parts(parts):
+    """Join neighbouring text pieces into one part ("Hel" + "lo" -> "Hello"),
+    keeping any thought signature. Tool calls stay as they are."""
+    joined = []
+    for part in parts:
+        previous = joined[-1] if joined else None
+        if (previous is not None and part.text is not None and previous.text is not None
+                and not part.thought and not previous.thought):
+            signature = part.thought_signature or previous.thought_signature
+            joined[-1] = types.Part(text=previous.text + part.text, thought_signature=signature)
+        else:
+            joined.append(part)
+    return joined
+
+
+async def ask_one_model(llm, model, messages, config, on_text=None):
     """One request to one model, with that model's thinking level."""
     level = THINKING.get(model)
     if level:
@@ -167,18 +209,14 @@ async def ask_one_model(llm, model, messages, config):
             )
         })
     try:
-        return await llm.aio.models.generate_content(
-            model=model, contents=messages, config=config
-        )
+        return await stream_reply(llm, model, messages, config, on_text)
     except errors.APIError as error:
         # If Google ever stops accepting this thinking level for this model,
         # ask again with the model's own default instead of failing.
         if level and error.code == 400 and "think" in str(error).lower():
             THINKING.pop(model, None)  # remember: don't send it again
             config = config.model_copy(update={"thinking_config": None})
-            return await llm.aio.models.generate_content(
-                model=model, contents=messages, config=config
-            )
+            return await stream_reply(llm, model, messages, config, on_text)
         raise
 
 
@@ -209,17 +247,28 @@ def forget_old_questions(messages):
         del messages[:starts[len(starts) - keep]]
 
 
-async def ask_gemini(llm, messages, config, first=0):
+async def ask_gemini(llm, messages, config, first=0, on_text=None, on_restart=None):
     """Ask the models in MODELS in order, starting at index `first`.
-    Returns (response, index of the model that answered)."""
+    Returns (response, index of the model that answered).
+    on_text gets the answer word by word (Step 13). If a model fails after it
+    already sent some words, on_restart is called so the page can clear them."""
     for index in range(first, len(MODELS)):
         model = MODELS[index]
         last = index == len(MODELS) - 1
         if not last and (model in MISSING_MODELS or RESTING.get(model, 0) > time.monotonic()):
             continue  # missing, or resting after a limit: don't waste time on it
+        sent = []  # the words this model already sent to the page
+
+        async def remember(text):
+            sent.append(text)
+            if on_text:
+                await on_text(text)
+
         try:
-            return await ask_one_model(llm, model, messages, config), index
+            return await ask_one_model(llm, model, messages, config, remember), index
         except errors.APIError as error:
+            if sent and on_restart:
+                await on_restart()  # the next model starts the answer again
             if error.code == 404:
                 MISSING_MODELS.add(model)
             elif error.code in SWITCH_CODES:
@@ -466,10 +515,18 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
 
     shrink_old_results(messages)  # SPEED: lighter memory = faster steps
     model_index = 0  # once a question switches model, it stays switched
+    async def send_words(text):
+        await report("answer_delta", text=text)   # STEP 13: words as they come
+
+    async def clear_words():
+        await report("answer_reset")               # throw away unfinished words
+
     for step in range(1, MAX_STEPS + 1):
         await report("thinking", step=step)
         started = time.perf_counter()
-        response, used = await ask_gemini(llm, messages, config, model_index)
+        response, used = await ask_gemini(
+            llm, messages, config, model_index, send_words, clear_words
+        )
         gemini_seconds = time.perf_counter() - started  # TIMING: includes retries
         if step == 1 or used != model_index:
             await report("model", name=MODELS[used], fallback=used > 0)
@@ -489,6 +546,10 @@ async def run_agent(llm, toolbox, config, messages, on_event=None, approve=None)
             messages.append(response.candidates[0].content)
             return response.text
 
+        # This step asked for tools: any words it streamed were only a lead-in
+        # ("Let me check..."), not the answer, so the page clears them.
+        if any(part.text for part in response.candidates[0].content.parts or []):
+            await clear_words()
         messages.append(response.candidates[0].content)
 
         # SPEED: Gemini can ask for several tools at once (weather in 3 cities).
