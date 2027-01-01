@@ -50,27 +50,9 @@ An AI agent that connects a Gemini LLM to real tools and live data through the *
 
 ## How it works
 
-```mermaid
-flowchart TB
-    U["You: text or voice"] --> APP
-    subgraph APP["Your app: web_app.py + static/index.html"]
-        UI["Dashboard and chat<br/>(streams events over SSE)"]
-    end
-    APP --> LOOP
-    subgraph LOOP["Agent loop: chat.py"]
-        G["Gemini picks tools<br/>and writes the answer"]
-    end
-    LOOP -- "MCP over stdio" --> S1
-    LOOP -- "MCP over stdio" --> S2
-    subgraph S1["my-tools: server.py (12 tools)"]
-        T1["weather, notes, calculator, time,<br/>dates, Wikipedia, files, search, charts"]
-    end
-    subgraph S2["fetch: official MCP server"]
-        T2["reads any web page"]
-    end
-    T1 --> API["Open-Meteo, Wikipedia,<br/>your files folder"]
-    T2 --> WEB["The web"]
-```
+<p align="center">
+  <img src="docs/architecture.svg" alt="Architecture: your app (dashboard, FastAPI backend, voice output), the agent loop (Gemini, tool-calling loop, safety checks), two MCP servers (my-tools and fetch) and the live data they reach" width="900">
+</p>
 
 1. **You ask** a question in the web page (or the terminal).
 2. **The agent loop** (`chat.py`) sends your question and the list of available tools to Gemini.

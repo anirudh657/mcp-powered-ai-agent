@@ -116,19 +116,16 @@ A chat model on its own:
 
 ## 9. Architecture
 
-```
-Browser (static/index.html)
-   │  fetch + Server-Sent Events
-   ▼
-web_app.py  (FastAPI: /api/chat, /api/approve, /api/tools, /api/clear, /api/speak)
-   │
-   ▼
-chat.py  (agent loop, ToolBox, approvals, fallback, streaming)
-   │  MCP over stdio
-   ├──► server.py  "my-tools"  ──► Open-Meteo, Wikipedia, files/ folder
-   └──► mcp-server-fetch "fetch" ──► the web
-speech.py ──► Edge TTS (Microsoft neural voices)
-```
+![Architecture diagram](architecture.svg)
+
+| Part | File | Job |
+| --- | --- | --- |
+| Dashboard and chat | `static/index.html` | Shows the layers, tool cards, charts, log and chat; voice input |
+| Backend | `web_app.py` | `/api/chat` (SSE), `/api/approve`, `/api/tools`, `/api/clear`, `/api/speak` |
+| Voice output | `speech.py` | Cleans Markdown and makes speech with Edge TTS |
+| Agent loop | `chat.py` | Talks to Gemini, routes tool calls, approvals, fallback, streaming |
+| MCP server | `server.py` | The 12 `my-tools` tools |
+| MCP server | `mcp-server-fetch` | The official web-page reader |
 
 ## 10. Success measures
 
