@@ -189,6 +189,16 @@
   .composer:focus-within { border-color: rgba(167,139,250,0.5); }
   .send { width: 36px; height: 36px; border: 0; border-radius: 10px; background: linear-gradient(135deg, var(--app), var(--agent)); display: grid; place-items: center; cursor: pointer; flex: none; }
   .send:disabled { background: #2a2c31; cursor: wait; }
+  /* STEP 14: voice input */
+  .mic, .lang { flex: none; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+  .mic { width: 36px; }
+  .mic[hidden], .lang[hidden] { display: none; }   /* "display: grid" above must not override hidden */
+  .lang { min-width: 38px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+  .mic:hover:not(:disabled), .lang:hover:not(:disabled) { color: var(--text); border-color: rgba(167,139,250,0.5); }
+  .mic:disabled, .lang:disabled { opacity: .4; cursor: wait; }
+  .mic.listening { color: #fff; border-color: transparent; background: var(--agent); animation: micpulse 1.2s ease-out infinite; }
+  @keyframes micpulse { 0% { box-shadow: 0 0 0 0 rgba(167,139,250,0.55); } 100% { box-shadow: 0 0 0 12px rgba(167,139,250,0); } }
+  @media (prefers-reduced-motion: reduce) { .mic.listening { animation: none; } }
 
   @media (max-width: 1000px) {
     body { height: auto; overflow: auto; }
@@ -262,6 +272,11 @@
     <form class="composer" id="composer">
       <label for="question" style="position: absolute; left: -9999px">Ask your agent</label>
       <input id="question" autocomplete="off" placeholder="Ask your agent…">
+      <!-- STEP 14: voice input (hidden if the browser cannot recognise speech) -->
+      <button class="lang" id="langBtn" type="button" hidden>EN</button>
+      <button class="mic" id="micBtn" type="button" hidden aria-label="Speak your question" aria-pressed="false">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+      </button>
       <button class="send" id="sendBtn" type="submit" aria-label="Send">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0a0a0c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
       </button>
@@ -998,6 +1013,7 @@ async function ask(text) {
   if (!text || $("sendBtn").disabled) return;
   $("question").value = "";
   $("sendBtn").disabled = true;
+  $("micBtn").disabled = $("langBtn").disabled = true;   // no voice while the agent works
   addYou(text);
   startTurn();
   resetRun();
@@ -1011,11 +1027,120 @@ async function ask(text) {
     stack.classList.remove("thinking");
     thinkingLine(false);
     $("sendBtn").disabled = false;
+    $("micBtn").disabled = $("langBtn").disabled = false;
     $("question").focus();
   }
 }
 
 $("composer").addEventListener("submit", e => { e.preventDefault(); ask($("question").value); });
+
+// ---------------------------------------------------------------
+// STEP 14: VOICE INPUT with the browser's Web Speech API (free, no key).
+// Click the mic and speak: your words appear in the box as you talk.
+// When you stop talking, the question is sent. Click the mic again to
+// stop early and edit first; Esc cancels. It prefers recognising speech
+// ON THIS PC (your voice never leaves the computer) when the browser has
+// the language pack; otherwise the browser's online speech service is used.
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const VOICE_LANGS = [
+  { code: "en-IN", short: "EN", name: "English (India)" },
+  { code: "hi-IN", short: "हिं", name: "Hindi" },
+];
+const VOICE_ERRORS = {
+  "not-allowed": "Microphone blocked. Allow it with the icon in the address bar, then try again.",
+  "service-not-allowed": "Microphone blocked. Allow it with the icon in the address bar, then try again.",
+  "no-speech": "I didn't hear anything. Click the mic and speak again.",
+  "audio-capture": "No microphone found. Plug one in and try again.",
+  "network": "Voice needs the internet here (the speech service could not be reached).",
+  "language-not-supported": "This voice language is not available in this browser.",
+};
+const voice = { rec: null, lang: 0, text: "", keep: false, cancel: false, error: "", local: false };
+try {   // remember the chosen language between visits (if the browser allows storage)
+  voice.lang = Math.max(0, VOICE_LANGS.findIndex(l => l.code === localStorage.getItem("voiceLang")));
+} catch {}
+
+function showVoiceLang() {
+  const lang = VOICE_LANGS[voice.lang];
+  $("langBtn").textContent = lang.short;
+  $("langBtn").title = `Voice language: ${lang.name} (click to change)`;
+  $("langBtn").setAttribute("aria-label", `Voice language: ${lang.name}`);
+}
+function voiceHint(message) {   // short messages are shown in the empty box
+  $("question").placeholder = message || "Ask your agent…";
+}
+function micLooks(listening) {
+  $("micBtn").classList.toggle("listening", listening);
+  $("micBtn").setAttribute("aria-pressed", String(listening));
+  $("micBtn").title = listening ? "Listening… click to stop and edit (Esc cancels)" : "Speak your question";
+}
+
+async function startListening() {
+  if (!Recognition || voice.rec || $("sendBtn").disabled) return;
+  const lang = VOICE_LANGS[voice.lang];
+  const rec = new Recognition();
+  rec.lang = lang.code;
+  rec.interimResults = true;   // show words while you are still speaking
+  rec.continuous = false;      // stop by itself when you stop talking
+  voice.local = false;
+  try {                        // prefer recognition on this PC when it is ready
+    if ("processLocally" in rec && Recognition.available &&
+        await Recognition.available({ langs: [lang.code], processLocally: true }) === "available") {
+      rec.processLocally = true;
+      voice.local = true;
+    }
+  } catch {}
+  Object.assign(voice, { rec, text: "", keep: false, cancel: false, error: "" });
+
+  rec.onresult = event => {
+    let heard = "";
+    for (let i = 0; i < event.results.length; i++) heard += event.results[i][0].transcript;
+    voice.text = heard;
+    $("question").value = heard;
+  };
+  rec.onerror = event => { voice.error = event.error; };
+  rec.onend = () => {
+    const { text, keep, cancel, error } = voice;
+    voice.rec = null;
+    micLooks(false);
+    voiceHint();
+    if (error && error !== "aborted") {
+      const message = VOICE_ERRORS[error] || `Voice input stopped (${error}).`;
+      voiceHint(message);
+      log("app", `voice: ${message}`);
+      setTimeout(() => voiceHint(), 6000);
+      return;
+    }
+    if (cancel) { $("question").value = ""; log("app", "voice: cancelled"); return; }
+    if (!text.trim()) return;
+    if (keep) { $("question").focus(); log("app", "voice: stopped, edit and press Send"); return; }
+    log("app", "voice: heard your question, sending");
+    ask(text);
+  };
+
+  $("question").value = "";
+  micLooks(true);
+  voiceHint(`Listening in ${lang.name}… speak now`);
+  log("app", `voice: listening (${lang.name}, ${voice.local ? "on this PC" : "online speech service"})`);
+  try { rec.start(); } catch (error) { voice.rec = null; micLooks(false); voiceHint(); }
+}
+
+if (Recognition) {
+  $("micBtn").hidden = $("langBtn").hidden = false;
+  showVoiceLang();
+  micLooks(false);
+  $("micBtn").addEventListener("click", () => {
+    if (voice.rec) { voice.keep = true; voice.rec.stop(); }   // stop early: keep the text to edit
+    else startListening();
+  });
+  $("langBtn").addEventListener("click", () => {
+    voice.lang = (voice.lang + 1) % VOICE_LANGS.length;
+    try { localStorage.setItem("voiceLang", VOICE_LANGS[voice.lang].code); } catch {}
+    showVoiceLang();
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && voice.rec) { voice.cancel = true; voice.rec.abort(); }
+  });
+}
 document.querySelectorAll(".suggestion").forEach(b => b.addEventListener("click", () => ask(b.textContent)));
 $("clearBtn").addEventListener("click", async () => {
   if (!DEMO) await fetch("/api/clear", { method: "POST" }).catch(() => {});
