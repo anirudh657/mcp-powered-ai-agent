@@ -4,3 +4,4 @@ __pycache__/
 notes.txt
 files/
 mcp_servers.log
+.pytest_cache/

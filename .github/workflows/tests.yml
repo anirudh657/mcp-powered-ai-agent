@@ -1,0 +1,25 @@
+# Runs the test suite on every push and pull request.
+# The tests use stand-ins for Gemini and the voice service,
+# so no API key or secrets are needed here.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install packages
+        run: python -m pip install -r requirements.txt
+      - name: Run tests
+        run: python -m pytest -q
