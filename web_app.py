@@ -3,6 +3,8 @@ STEP 9: Animated web app.
 STEP 6b: The web app uses the ToolBox too, so it gets the tools of EVERY
 MCP server (our server.py + the ready-made fetch server), and tells the
 page which server each tool belongs to.
+STEP 15: /api/speak turns an answer into MP3 audio with Edge TTS, so the
+page can read answers aloud (speech.py does the work).
 STEP 7: Before a tool that changes something, the agent PAUSES and the
 page shows Approve / Deny. Your click is sent to /api/approve, and the
 agent continues (or skips the tool if you said no).
@@ -36,11 +38,12 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from google.genai import types
 from pydantic import BaseModel
 
 # Reuse the agent we already built in Step 4.
+import speech
 from chat import (
     FOLDER,
     LOG_FILE,
@@ -115,6 +118,10 @@ class Question(BaseModel):
     text: str
 
 
+class SpeakRequest(BaseModel):
+    text: str
+
+
 class Decision(BaseModel):
     id: str
     allow: bool
@@ -142,6 +149,21 @@ async def clear_memory():
     async with state["lock"]:
         state["messages"].clear()
     return {"ok": True}
+
+
+@app.post("/api/speak")
+async def speak(request: SpeakRequest):
+    """STEP 15: read an answer aloud. Returns MP3 audio made by Edge TTS.
+    If the voice service fails, it answers 503 and the page uses the
+    browser's own voice instead, so reading aloud still works."""
+    try:
+        audio, voice = await speech.synthesize(request.text)
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    except Exception as error:  # no internet, or the service changed
+        print(f"  [voice] Edge TTS failed: {error}", flush=True)
+        return JSONResponse({"error": "The Edge TTS voice service is not available."}, status_code=503)
+    return Response(audio, media_type="audio/mpeg", headers={"X-Voice": voice})
 
 
 @app.post("/api/approve")

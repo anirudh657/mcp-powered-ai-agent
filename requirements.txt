@@ -12,6 +12,7 @@ tzdata==2026.6                  # time zones on Windows
 pypdf==7.4.2                    # reads PDF files
 fastapi==0.168.4                # the web app
 uvicorn==0.58.0                 # runs the web app
+edge-tts==7.4.2                 # reads answers aloud (Step 15)
 
 # Only for the automated tests (tests/ folder)
 pytest==9.2.0
