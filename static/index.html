@@ -834,9 +834,10 @@ function clearLiveAnswer() {
 // STEP 15: VOICE OUTPUT. The answer is read aloud with Edge TTS: the server
 // (/api/speak) makes natural MP3 audio. If that fails (no internet, or the
 // service changed), the browser's own voice reads it instead.
-// Answers to SPOKEN questions are read automatically; "Voice replies: on"
-// reads every answer; each answer also has its own Listen button.
-const speech = { audio: null, button: null, all: false, nextAskByVoice: false, thisAskByVoice: false, runId: 0 };
+// "Voice replies: on" reads every answer aloud; off means nothing is read
+// by itself, whether you typed or spoke the question. Each answer also has
+// its own Listen button.
+const speech = { audio: null, button: null, all: false, runId: 0 };
 try { speech.all = localStorage.getItem("voiceReplies") === "on"; } catch {}
 
 function stopSpeaking() {
@@ -899,13 +900,13 @@ function addListenButton(el, text) {
   button.addEventListener("click", () => {
     if (speech.button === button) stopSpeaking(); else speakAnswer(text, button, spokenText());
   });
-  if (speech.all || speech.thisAskByVoice) speakAnswer(text, button, spokenText());   // read automatically
+  if (speech.all) speakAnswer(text, button, spokenText());   // read automatically only when the switch is on
 }
 function showSpeakAll() {
   $("speakAllBtn").textContent = speech.all ? "🔊 Voice replies: on" : "🔈 Voice replies: off";
   $("speakAllBtn").setAttribute("aria-pressed", String(speech.all));
   $("speakAllBtn").title = speech.all ? "Every answer is read aloud. Click to turn off."
-                                      : "Click to read every answer aloud. Answers to spoken questions are always read.";
+                                      : "Click to read every answer aloud.";
 }
 
 function addAnswer(text, isError) {
@@ -1102,8 +1103,6 @@ async function ask(text) {
   text = text.trim();
   if (!text || $("sendBtn").disabled) return;
   stopSpeaking();                              // a new question stops any reading
-  speech.thisAskByVoice = speech.nextAskByVoice;  // spoken question -> spoken answer
-  speech.nextAskByVoice = false;
   $("question").value = "";
   $("sendBtn").disabled = true;
   $("micBtn").disabled = $("langBtn").disabled = true;   // no voice while the agent works
@@ -1208,7 +1207,6 @@ async function startListening() {
     if (!text.trim()) return;
     if (keep) { $("question").focus(); log("app", "voice: stopped, edit and press Send"); return; }
     log("app", "voice: heard your question, sending");
-    speech.nextAskByVoice = true;   // Step 15: the answer will be read aloud
     ask(text);
   };
 
